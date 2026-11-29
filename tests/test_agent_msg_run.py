@@ -270,6 +270,16 @@ def test_quota_gate_not_consulted_when_nothing_pending(tmp_path: Path) -> None:
     assert not (tmp_path / "gate.args").exists()
 
 
+def test_missing_quota_gate_script_fails_open(tmp_path: Path) -> None:
+    # The fixture workspace has no gptme-contrib, so the default gate path is absent.
+    w = _workspace(tmp_path, [MSG])
+    r = _run(w)
+    assert r.returncode == 0, r.stderr
+    gate = w["script"].parents[3] / "gptme-contrib" / "scripts" / "quota-gate.sh"
+    assert f"quota-gate.sh not found at {gate}; skipping quota gate" in r.stdout
+    assert _launch_count(w) == 1
+
+
 def test_session_is_attributed_to_the_inbox_trigger(tmp_path: Path) -> None:
     w = _workspace(tmp_path, [MSG])
     w["env"]["INVOCATION_ID"] = "abc123"

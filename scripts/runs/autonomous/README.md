@@ -58,6 +58,12 @@ Edit the prompt template in your chosen script to:
 
 ### 3. Test Manually
 
+The Claude Code backend needs util-linux `flock`, including its `-E` option, on
+the `PATH` of whatever starts it. For a systemd service, check the `PATH` set in
+the unit, not just your interactive shell. If `flock` is missing or fails,
+`autonomous-run-cc.sh` exits with an error before launching, even with
+`FORCE_SESSION=1`.
+
 Run the script directly to verify it works:
 
 ```bash
