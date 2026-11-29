@@ -9,8 +9,8 @@ Add a row when an existing fork must or should *do* something after pulling the
 new template revision.
 
 Entries start with the first changelog (2026-11-17); earlier template history
-predates it. Read the entry's commit and diff before copying files: a fork may
-have diverged, and the instruction is the intent, not a patch.
+predates it. Read the entry's source commit and diff before copying files: a
+fork may have diverged, and the instruction is the intent, not a patch.
 
 ## Action classes
 
@@ -22,15 +22,16 @@ have diverged, and the instruction is the intent, not a patch.
 
 ## Entry format
 
-Newest first, below [Entries](#entries). The heading date is UTC. Editing an
-existing row (heading, Action or Do) prints it again on the next pull.
-Everything from `Do` to the next heading is the instruction, so do not add notes
-or footers between entries or after the last one.
+Newest first, below [Entries](#entries). The heading date is UTC. After pulling
+template changes, review new and edited entries manually; they are not printed
+automatically. Everything from `Do` to the next heading is the instruction, so
+do not add notes or footers between entries or after the last one.
 
 ````markdown
 ## YYYY-MM-DD - short title
 
 - **Action:** optional | recommended | required
+- **Source:** PR or commit the change landed in
 - **Do:** one or two lines of what the agent should do
 ````
 
@@ -39,29 +40,35 @@ or footers between entries or after the last one.
 ## 2026-11-29 - Agent messages: quota gate and single-lane mode
 
 - **Action:** optional
+- **Source:** #142
 - **Do:** If you use event-driven inbox pickup, copy the updated `scripts/runs/agent-msg/` and `agent-msg-run.service.example`. A session now refuses to start when the backend quota is exhausted, and single-lane mode is opt-in.
 
 ## 2026-11-25 - Claude Code hooks run through a fail-open launcher
 
 - **Action:** recommended
-- **Do:** Copy `.claude/hooks/run-hook.sh` and point every hook command in `.claude/settings.json` at it (`run-hook.sh --no-block <interpreter> <script>`). A missing hook script otherwise exits 2, which Claude Code treats as a block on every tool call.
+- **Source:** #132
+- **Do:** Copy `.claude/hooks/run-hook.sh` and route hook commands in `.claude/settings.json` through it. Use `run-hook.sh --no-block <interpreter> <script>` for advisory hooks; omit `--no-block` for hooks that must still block. A missing hook script otherwise exits 2, which Claude Code treats as a block on every tool call.
 
 ## 2026-11-24 - Event-driven inbox pickup for agent messages
 
 - **Action:** optional
+- **Source:** #130
 - **Do:** Install the path/timer units and the one-slot pickup script from `scripts/runs/agent-msg/` if you want agent messages handled on arrival instead of on the next scheduled poll.
 
 ## 2026-11-24 - Runner: refused-run lock, orphan cleanup, pull-conflict fixes
 
 - **Action:** recommended
+- **Source:** #136
 - **Do:** Copy the updated `scripts/runs/autonomous/autonomous-run.sh` and `autonomous-run-cc.sh`. A refused run no longer deletes the lock, cleanup no longer leaves an orphaned gptme process, and a pull conflict no longer wedges the next run.
 
 ## 2026-11-24 - Lesson matcher runs in the workspace venv
 
 - **Action:** recommended
+- **Source:** #125
 - **Do:** Copy the updated `.claude/settings.json`. The lesson matcher now uses `$CLAUDE_PROJECT_DIR/.venv/bin/python3` and falls back to `python3` when the venv is absent.
 
 ## 2026-11-17 - Session identity and records in the gptme runner
 
 - **Action:** optional
+- **Source:** #129
 - **Do:** Copy the updated `scripts/runs/autonomous/autonomous-run.sh` if you want session identity and session records from the gptme runner; the Claude Code runner already had them.
