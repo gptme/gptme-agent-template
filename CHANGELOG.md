@@ -37,6 +37,12 @@ do not add notes or footers between entries or after the last one.
 
 ## Entries
 
+## 2026-11-29 - Runner: util-linux flock required on the service PATH
+
+- **Action:** required
+- **Source:** #142/#143
+- **Do:** Ensure util-linux `flock` (with `-E`) is on the PATH of the unit that starts `scripts/runs/autonomous/autonomous-run-cc.sh` before pulling the runner. Without it the runner exits before launching, even with `FORCE_SESSION=1`, and scheduled runs stop silently.
+
 ## 2026-11-29 - Agent messages: quota gate and single-lane mode
 
 - **Action:** optional
