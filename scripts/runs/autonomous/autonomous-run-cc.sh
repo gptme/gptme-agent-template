@@ -118,10 +118,11 @@ if [ "${FORCE_SESSION:-0}" != "1" ]; then
     # scheduled runs don't burn the last of a weekly budget on low-value work.
     QUOTA_GATE_SCRIPT="$CONTRIB_DIR/quota-gate.sh"
     if [ -f "$QUOTA_GATE_SCRIPT" ]; then
-        # `source` is a special builtin, so these prefixed assignments persist
-        # for the later quota_gate_check call (matches gptme's autonomous-run.sh).
+        # Set the prefix as its own statement: a `VAR=x source ...` prefix only
+        # lasts for the `source` itself in bash (non-POSIX mode), so the later
+        # quota_gate_check call would not see it.
+        export QUOTA_GATE_LOG_PREFIX="[${AGENT_NAME,,}-autonomous]"
         # shellcheck source=/dev/null
-        QUOTA_GATE_LOG_PREFIX="[${AGENT_NAME,,}-autonomous]" \
         source "$QUOTA_GATE_SCRIPT"
         if ! quota_gate_check --model "$MODEL"; then
             log "Quota gate blocked session — exiting cleanly"

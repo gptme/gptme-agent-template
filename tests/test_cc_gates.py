@@ -232,6 +232,19 @@ def test_quota_gate_blocks_run(tmp_path: Path) -> None:
     assert rc == 0
 
 
+def test_quota_gate_sees_the_runner_log_prefix(tmp_path: Path) -> None:
+    """The prefix set before `source` must still be set when the gate runs."""
+    _setup_workspace(tmp_path)
+    quota_stub = tmp_path / "gptme-contrib" / "scripts" / "quota-gate.sh"
+    seen = tmp_path / "gate.prefix"
+    quota_stub.write_text(
+        f'quota_gate_check() {{ echo "$QUOTA_GATE_LOG_PREFIX" > "{seen}"; return 1; }}\n'
+    )
+    assert _run(tmp_path) == 0
+    assert seen.read_text().strip().endswith("-autonomous]")
+    assert seen.read_text().strip().startswith("[testagent")
+
+
 def test_session_gate_skip_exits_zero(tmp_path: Path) -> None:
     """session-gate.py exits 0 (no trigger) → runner exits 0 (skip)."""
     _setup_workspace(tmp_path)
