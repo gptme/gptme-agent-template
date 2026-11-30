@@ -109,8 +109,10 @@ fi
 # (fails open when gptme-contrib is absent, as that runner does). A blocked run
 # leaves the attempt counters alone; the retry timer re-checks.
 if [ -f "$QUOTA_GATE_SCRIPT" ]; then
+    # Its own statement: a `VAR=x source ...` prefix lasts only for the
+    # `source` in bash, so quota_gate_check would not see it.
+    export QUOTA_GATE_LOG_PREFIX="[${NAME_LC}-agent-msg]"
     # shellcheck source=/dev/null
-    QUOTA_GATE_LOG_PREFIX="[${NAME_LC}-agent-msg]" \
     source "$QUOTA_GATE_SCRIPT"
     if ! quota_gate_check --model "$MODEL"; then
         log "quota gate blocked: ${#DISPATCH[@]} message(s) stay pending; the retry timer will re-check"

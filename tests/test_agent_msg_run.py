@@ -235,6 +235,7 @@ def _quota_gate(tmp_path: Path, allow: bool) -> Path:
     gate = tmp_path / "quota-gate.sh"
     gate.write_text(
         f'quota_gate_check() {{ echo "$@" > "{tmp_path / "gate.args"}"; '
+        f'echo "$QUOTA_GATE_LOG_PREFIX" > "{tmp_path / "gate.prefix"}"; '
         f"return {0 if allow else 1}; }}\n"
     )
     return gate
@@ -260,6 +261,8 @@ def test_quota_gate_checks_the_session_model_and_allows_launch(
     w["env"]["AGENT_MSG_MODEL"] = "haiku"
     assert _run(w).returncode == 0
     assert (tmp_path / "gate.args").read_text().split() == ["--model", "haiku"]
+    # The log prefix must reach the call, not just the `source`.
+    assert (tmp_path / "gate.prefix").read_text().strip() == "[youragent-agent-msg]"
     assert _launch_count(w) == 1
 
 
