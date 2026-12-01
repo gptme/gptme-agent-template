@@ -30,9 +30,16 @@ def test_seeded_setup_task_links_resolve(tmp_path: Path) -> None:
     target = tmp_path / "agent"
     home = tmp_path / "home"
     home.mkdir()
+    # fork.sh runs prek (preferred over pre-commit) when present, which downloads
+    # hooks on a cold cache. A no-op stub keeps the test offline.
+    stubs = tmp_path / "bin"
+    stubs.mkdir()
+    (stubs / "prek").write_text("#!/bin/sh\nexit 0\n")
+    (stubs / "prek").chmod(0o755)
     env = {
         **os.environ,
         "HOME": str(home),
+        "PATH": f"{stubs}{os.pathsep}{os.environ['PATH']}",
         "GIT_AUTHOR_NAME": "Test",
         "GIT_AUTHOR_EMAIL": "test@example.com",
         "GIT_COMMITTER_NAME": "Test",
@@ -64,11 +71,12 @@ def test_seeded_setup_task_links_resolve(tmp_path: Path) -> None:
         text=True,
         timeout=300,
     )
-    seeded = target / "tasks" / "initial-agent-setup.md"
-    assert seeded.is_file(), (
-        f"fork.sh did not seed tasks/initial-agent-setup.md "
-        f"(exit {result.returncode})\n{result.stdout[-2000:]}\n{result.stderr[-2000:]}"
+    assert result.returncode == 0, (
+        f"fork.sh failed (exit {result.returncode})\n"
+        f"{result.stdout[-2000:]}\n{result.stderr[-2000:]}"
     )
+    seeded = target / "tasks" / "initial-agent-setup.md"
+    assert seeded.is_file(), "fork.sh did not seed tasks/initial-agent-setup.md"
 
     links = LINK.findall(seeded.read_text())
     assert any("first-task-walkthrough.md" in link for link in links)
