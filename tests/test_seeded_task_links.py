@@ -12,6 +12,18 @@ from pathlib import Path
 
 REPO = Path(__file__).resolve().parent.parent
 LINK = re.compile(r"\]\((?!https?://|#|mailto:)([^)#\s]+)")
+CONTRIB_URL = "https://github.com/gptme/gptme-contrib.git"
+
+
+def _local_contrib(path: Path, env: dict[str, str]) -> Path:
+    """A one-commit stand-in for gptme-contrib, so the test needs no network."""
+    subprocess.run(["git", "init", "-q", str(path)], check=True, env=env)
+    (path / "README.md").write_text("stand-in\n")
+    subprocess.run(["git", "-C", str(path), "add", "README.md"], check=True, env=env)
+    subprocess.run(
+        ["git", "-C", str(path), "commit", "-q", "-m", "init"], check=True, env=env
+    )
+    return path
 
 
 def test_seeded_setup_task_links_resolve(tmp_path: Path) -> None:
@@ -26,7 +38,18 @@ def test_seeded_setup_task_links_resolve(tmp_path: Path) -> None:
         "GIT_COMMITTER_NAME": "Test",
         "GIT_COMMITTER_EMAIL": "test@example.com",
     }
-    subprocess.run(
+    contrib = _local_contrib(tmp_path / "gptme-contrib", env)
+    # fork.sh clones gptme-contrib from GitHub; point that URL at the stand-in.
+    env.update(
+        {
+            "GIT_CONFIG_COUNT": "2",
+            "GIT_CONFIG_KEY_0": f"url.{contrib.as_uri()}.insteadOf",
+            "GIT_CONFIG_VALUE_0": CONTRIB_URL,
+            "GIT_CONFIG_KEY_1": "protocol.file.allow",
+            "GIT_CONFIG_VALUE_1": "always",
+        }
+    )
+    result = subprocess.run(
         [
             str(REPO / "scripts" / "fork.sh"),
             "--minimal",
@@ -38,10 +61,14 @@ def test_seeded_setup_task_links_resolve(tmp_path: Path) -> None:
         env=env,
         stdin=subprocess.DEVNULL,
         capture_output=True,
+        text=True,
         timeout=300,
     )
     seeded = target / "tasks" / "initial-agent-setup.md"
-    assert seeded.is_file(), "fork.sh did not seed tasks/initial-agent-setup.md"
+    assert seeded.is_file(), (
+        f"fork.sh did not seed tasks/initial-agent-setup.md "
+        f"(exit {result.returncode})\n{result.stdout[-2000:]}\n{result.stderr[-2000:]}"
+    )
 
     links = LINK.findall(seeded.read_text())
     assert any("first-task-walkthrough.md" in link for link in links)
