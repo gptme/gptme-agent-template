@@ -1,4 +1,4 @@
-"""The setup task fork.sh seeds into tasks/ must keep its relative links working.
+"""The setup task fork.sh seeds into tasks/ must reach the agent with working links.
 
 tasks/templates/initial-agent-setup.md links ../../docs/first-task-walkthrough.md,
 which is right for the template location but points outside the workspace once
@@ -26,7 +26,7 @@ def _local_contrib(path: Path, env: dict[str, str]) -> Path:
     return path
 
 
-def test_seeded_setup_task_links_resolve(tmp_path: Path) -> None:
+def test_seeded_setup_task_is_injected_and_links_resolve(tmp_path: Path) -> None:
     target = tmp_path / "agent"
     home = tmp_path / "home"
     home.mkdir()
@@ -82,3 +82,17 @@ def test_seeded_setup_task_links_resolve(tmp_path: Path) -> None:
     assert any("first-task-walkthrough.md" in link for link in links)
     broken = [link for link in links if not (seeded.parent / link).resolve().exists()]
     assert broken == [], f"broken links in seeded setup task: {broken}"
+
+    # A host that skips context_cmd still has to learn about the setup interview.
+    config = (target / "gptme.toml").read_text()
+    assert re.search(
+        r'^\[prompt\]\nfiles = \[\n  "tasks/initial-agent-setup\.md",', config, re.M
+    ), config[:400]
+    assert config.count("initial-agent-setup.md") == 1
+    committed = subprocess.run(
+        ["git", "-C", str(target), "show", "HEAD:gptme.toml"],
+        check=True,
+        capture_output=True,
+        text=True,
+    ).stdout
+    assert committed == config

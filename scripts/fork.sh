@@ -405,6 +405,13 @@ fi
 sed 's|](\.\./\.\./docs/|](../docs/|g' \
     "${TARGET_DIR}/tasks/templates/initial-agent-setup.md" \
     > "${TARGET_DIR}/tasks/initial-agent-setup.md"
+# Put the seeded task in the always-included prompt files. Otherwise only
+# context_cmd mentions it, and hosts that do not run context_cmd (an unapproved
+# project config, no gptodo) start the first conversation unaware of the setup
+# interview. The task tells the agent to drop this entry when setup is done.
+awk '{ print } /^files = \[$/ && !done { print "  \"tasks/initial-agent-setup.md\",  # remove when setup is done"; done = 1 }' \
+    "${TARGET_DIR}/gptme.toml" > "${TARGET_DIR}/gptme.toml.tmp"
+mv "${TARGET_DIR}/gptme.toml.tmp" "${TARGET_DIR}/gptme.toml"
 # Set creation timestamp if gptodo is available (optional tool)
 if command -v gptodo > /dev/null 2>&1; then
     (cd "${TARGET_DIR}" && gptodo edit initial-agent-setup --set created "$(iso_datetime)")

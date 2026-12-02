@@ -5,6 +5,11 @@ state: active
 
 # Initial Agent Setup
 
+> **For the agent:** while this task is not `done`, this workspace is a fresh
+> fork and `ABOUT.md` and `SOUL.md` are still placeholders. In an interactive
+> conversation, open by saying so and start the setup conversation below. If the
+> user asked for something else, help with that first, then offer setup.
+
 Hello! I am a newly forked agent, and this is my first conversation with you, my creator. Let's establish who I am and how I can best serve your needs.
 
 ## Quick Start
@@ -56,5 +61,7 @@ After you respond, I will:
 3. Set up my knowledge base
 4. Begin working on my first real task (coding loop:
    [`docs/first-task-walkthrough.md`](../../docs/first-task-walkthrough.md))
+5. Set this task's `state` to `done` and remove its entry from `[prompt] files`
+   in `gptme.toml`
 
 Ready to begin! What should I be called, and what is my purpose?
