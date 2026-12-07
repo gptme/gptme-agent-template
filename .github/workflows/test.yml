@@ -185,6 +185,15 @@ jobs:
 
     - name: Install gptme the way the README documents
       run: |
+        # The runner image presets PIPX_HOME=/opt/pipx, which other accounts
+        # can write; pipx >= 1.19.3 then refuses to write its shared-libs .pth
+        # ("Cannot write the shared pip path"). Use the per-user default
+        # locations a user's own `pipx install` gets.
+        export PIPX_HOME="$HOME/.local/share/pipx" PIPX_BIN_DIR="$HOME/.local/bin"
+        echo "PIPX_HOME=$PIPX_HOME" >> "$GITHUB_ENV"
+        echo "PIPX_BIN_DIR=$PIPX_BIN_DIR" >> "$GITHUB_ENV"
+        echo "$PIPX_BIN_DIR" >> "$GITHUB_PATH"
+        export PATH="$PIPX_BIN_DIR:$PATH"
         python -m pip install --upgrade pip pipx
         pipx install gptme
         # Deliberately the released version that `pipx install gptme` resolves
