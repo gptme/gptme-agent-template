@@ -76,9 +76,10 @@ intervals skip instead of spending a run, and nothing in the run can block
 waiting on terminal input. The `has-session ||` guard makes the command
 idempotent, so it is safe to run again at any time.
 
-- **Heartbeat.** The loop writes `logs/heartbeat` each iteration. Check
-  liveness from anywhere with
-  `find logs/heartbeat -mmin -120 | grep -q . || echo "agent loop is down"`
+- **Heartbeat.** The loop writes `logs/heartbeat` in the workspace each
+  iteration. Check liveness with the workspace's absolute path, so the check
+  works from any directory:
+  `find /path/to/workspace/logs/heartbeat -mmin -120 2>/dev/null | grep -q . || echo "agent loop is down"`
   (pick a threshold above the sleep plus the launcher's timeout).
 - **Idempotent work.** A run can be killed at any point by a restart. Each run
   must be safe to re-run from whatever state the last one left: start from
