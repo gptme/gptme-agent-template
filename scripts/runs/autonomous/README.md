@@ -117,6 +117,11 @@ FORCE_SESSION=1 ./scripts/runs/autonomous/autonomous-run-cc.sh
 
 ### 4. Schedule with systemd (Linux)
 
+This step requires a host with an init system (systemd, or launchd on macOS).
+On a host without one, such as a gptme.ai managed instance (no `systemctl`,
+`cron` or `at`), run the launcher in a `tmux` loop instead: see [Hosts without
+an init system](../../../docs/operating-an-agent.md#hosts-without-an-init-system).
+
 <!--template-->
 For the gptme backend, `gptme-agent install` generates service/timer files. It
 still requires the launcher configuration and manual test above.
@@ -240,7 +245,8 @@ Keep documentation brief (2-5 minutes max).
 
 ## Monitoring
 
-View logs with systemd:
+View logs with systemd (for a `tmux` loop, read its log file and heartbeat
+instead; see [Hosts without an init system](../../../docs/operating-an-agent.md#hosts-without-an-init-system)):
 ```bash
 # Check timer status
 systemctl --user status agent-autonomous.timer

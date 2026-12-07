@@ -48,6 +48,50 @@ Whatever you pick, decide the isolation boundary *before* the agent's first
 unattended run: an agent with shell access will eventually run something you
 didn't anticipate.
 
+### Hosts without an init system
+
+The scheduling instructions in the [README](../README.md#autonomous-operation)
+and [`scripts/runs/autonomous/README.md`](../scripts/runs/autonomous/README.md)
+assume an init system (systemd or launchd) that starts timers and survives
+reboots. Not every host has one. On a gptme.ai managed instance, for example,
+PID 1 is `gptme-server` and there is no `systemctl`, `cron`, `crontab` or `at`;
+a `tmux` session is the only thing that outlives your shell.
+
+On such a host, run the launcher in a `tmux` loop. From the workspace root:
+
+```sh
+mkdir -p logs   # gitignored
+tmux has-session -t agent 2>/dev/null || tmux new-session -d -s agent -c "$PWD" \
+  'while true; do
+     date -u +%Y-%m-%dT%H:%M:%SZ > logs/heartbeat
+     ./scripts/runs/autonomous/autonomous-run.sh </dev/null >> logs/autonomous.log 2>&1
+     sleep 3600
+   done'
+```
+
+Use `autonomous-run-cc.sh` instead for the Claude Code launcher. The
+`</dev/null` matters: `tmux` gives the loop a TTY, and a TTY on stdin makes the
+gptme launcher treat the run as manual and skip the session gate; with it, quiet
+intervals skip instead of spending a run, and nothing in the run can block
+waiting on terminal input. The `has-session ||` guard makes the command
+idempotent, so it is safe to run again at any time.
+
+- **Heartbeat.** The loop writes `logs/heartbeat` each iteration. Check
+  liveness from anywhere with
+  `find logs/heartbeat -mmin -120 | grep -q . || echo "agent loop is down"`
+  (pick a threshold above the sleep plus the launcher's timeout).
+- **Idempotent work.** A run can be killed at any point by a restart. Each run
+  must be safe to re-run from whatever state the last one left: start from
+  `git status` and `git pull`, not from assumptions about a clean tree, and
+  record a side effect (a posted comment, a sent email) in a file or commit so
+  the next run can see it already happened.
+- **Design for recovery, not uptime.** The `tmux` session dies when the
+  instance restarts, and nothing re-creates it on its own. Make re-creation
+  part of normal work: run the command above at the start of every interactive
+  session (or have the agent check for the `agent` session as a session-start
+  step). Keep every bit of state the loop needs in git or in files, never only
+  in process memory, so a fresh loop picks up where the old one stopped.
+
 ## Accounts
 
 Give the agent its own identity, not yours:
@@ -175,6 +219,8 @@ launcher and leave `--no-block` off only if it blocks on purpose; keep
 ## Before you start: a short checklist
 
 - [ ] Where does it run, and what's the isolation boundary?
+- [ ] Does the host have an init system for scheduling, or does it need the
+      [`tmux` loop](#hosts-without-an-init-system)?
 - [ ] Whose email/GitHub identity does it use — yours, or its own?
 - [ ] Is a cheap-model tier wired in, or is everything routed through one
       expensive model by default?

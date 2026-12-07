@@ -1,5 +1,7 @@
 [agent]
 name = "gptme-agent"
+# Optional avatar shown in the gptme UI (see the initial setup task).
+# avatar = "assets/avatar.jpg"
 
 [prompt]
 files = [
