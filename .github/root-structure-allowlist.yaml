@@ -29,6 +29,7 @@ allowed_entries:
   # Core directories (do not add more top-level dirs without design discussion)
   - .claude
   - .github
+  - assets  # Optional agent avatar (documented in the initial setup task)
   - dotfiles
   - docs
   - gptme-contrib
