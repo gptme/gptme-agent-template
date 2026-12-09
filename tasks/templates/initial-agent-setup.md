@@ -32,6 +32,8 @@ Hello! I am a newly forked agent, and this is my first conversation with you, my
    - [ ] Name established
    - [ ] Purpose defined
    - [ ] Focus areas identified
+   - [ ] Avatar (optional): save an image under `assets/` and set
+         `avatar = "assets/<name>.jpg"` in the `[agent]` section of `gptme.toml`
 
 2. Personality (will update ABOUT.md)
 
@@ -51,6 +53,34 @@ Hello! I am a newly forked agent, and this is my first conversation with you, my
    - [ ] Review process
    - [ ] Create a people file so I can remember you (optional)
        - Follow `people/templates/person.md` template
+
+### Setting an avatar (optional)
+
+The gptme UI shows the agent's avatar next to its conversations. Add one line
+to the existing `[agent]` section of `gptme.toml` (do not add a second
+`[agent]` table):
+
+```toml
+avatar = "assets/<name>.jpg"
+```
+
+- It takes effect without a restart: the server re-reads `gptme.toml` when it
+  changes.
+- Only raster images are accepted (`.jpg`, `.jpeg`, `.png`, `.gif`, `.webp`,
+  `.ico`; no SVG). The server validates the file content with Pillow and serves
+  it with a content type taken from the extension, so the extension must match
+  the real format.
+- GitHub avatars (`avatars.githubusercontent.com`, including the
+  `github.com/<user>.png` redirect) are usually JPEG despite the URL. Check
+  before naming the file:
+
+  ```sh
+  mkdir -p assets
+  curl -fsSL https://github.com/<user>.png -o assets/avatar.img
+  file assets/avatar.img   # "JPEG image data" -> rename to assets/<name>.jpg
+  ```
+
+`assets/` is tracked by git even though `*.jpg`/`*.png` are ignored elsewhere.
 
 ## Next Steps
 

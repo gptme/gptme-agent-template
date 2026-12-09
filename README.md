@@ -263,6 +263,9 @@ gptme "hello"
 ## Autonomous Operation
 
 Agents can run autonomously on a schedule using systemd (Linux) or launchd (macOS).
+This requires a host with an init system. On hosts without one (e.g. a gptme.ai
+managed instance, which has no `systemctl`, `cron` or `at`), use a `tmux` loop
+instead: see [Hosts without an init system](./docs/operating-an-agent.md#hosts-without-an-init-system).
 
 **Configure before installing or running services.** Creating a workspace customizes
 its identity files, but leaves the launchers' configuration placeholders intact.
