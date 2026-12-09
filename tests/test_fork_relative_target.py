@@ -60,12 +60,12 @@ def _fork_env(tmp_path: Path) -> dict[str, str]:
 
 
 def _fork(
-    tmp_path: Path, env: dict[str, str], target: str, name: str
+    tmp_path: Path, env: dict[str, str], target: str, name: str, *options: str
 ) -> subprocess.CompletedProcess[str]:
     work = tmp_path / "work"
     work.mkdir(exist_ok=True)
     return subprocess.run(
-        ["bash", str(FORK), target, name],
+        ["bash", str(FORK), *options, target, name],
         cwd=work,
         env=env,
         capture_output=True,
@@ -127,3 +127,25 @@ def test_agent_name_that_breaks_toml_is_rejected(tmp_path: Path, name: str) -> N
     assert result.returncode != 0
     assert "invalid agent name" in result.stderr, result.stdout + result.stderr
     assert not target.exists()
+
+
+@pytest.mark.parametrize(
+    ("options", "included"),
+    [
+        ((), True),
+        (("--without-autonomous",), False),
+        (("--minimal",), False),
+        (("--minimal", "--with-autonomous"), True),
+    ],
+)
+def test_tools_link_matches_agent_msg_docs(
+    tmp_path: Path, options: tuple[str, ...], included: bool
+) -> None:
+    env = _fork_env(tmp_path)
+    result = _fork(tmp_path, env, "./rover", "Rover", "--no-dotfiles", *options)
+    assert result.returncode == 0, result.stdout + result.stderr
+
+    target = tmp_path / "work" / "rover"
+    docs_path = "scripts/runs/agent-msg/README.md"
+    assert (target / docs_path).is_file() == included
+    assert (f"]({docs_path})" in (target / "TOOLS.md").read_text()) == included
