@@ -281,8 +281,8 @@ if [ "$WITH_AUTONOMOUS" = false ]; then
         echo "This agent was created without autonomous run infrastructure."
         echo "To add it, re-fork without \`--without-autonomous\`, or copy from the template."
     } > "${TARGET_DIR}/scripts/runs/autonomous/README.md"
-    # Strip autonomous sections from README
-    perl -i -0pe 's/<!--autonomous-->.*?<!--\/autonomous-->\n?//gs' "${TARGET_DIR}/README.md"
+    # Strip docs for run scripts that are not included in this fork.
+    perl -i -0pe 's/<!--autonomous-->.*?<!--\/autonomous-->\n?//gs' "${TARGET_DIR}/README.md" "${TARGET_DIR}/TOOLS.md"
 fi
 
 # Copy base knowledge
