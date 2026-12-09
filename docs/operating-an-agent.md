@@ -61,7 +61,7 @@ On such a host, run the launcher in a `tmux` loop. From the workspace root:
 
 ```sh
 mkdir -p logs   # gitignored
-tmux has-session -t agent 2>/dev/null || tmux new-session -d -s agent -c "$PWD" \
+tmux has-session -t '=agent' 2>/dev/null || tmux new-session -d -s agent -c "$PWD" \
   'while true; do
      date -u +%Y-%m-%dT%H:%M:%SZ > logs/heartbeat
      ./scripts/runs/autonomous/autonomous-run.sh </dev/null >> logs/autonomous.log 2>&1
@@ -74,7 +74,9 @@ Use `autonomous-run-cc.sh` instead for the Claude Code launcher. The
 gptme launcher treat the run as manual and skip the session gate; with it, quiet
 intervals skip instead of spending a run, and nothing in the run can block
 waiting on terminal input. The `has-session ||` guard makes the command
-idempotent, so it is safe to run again at any time.
+idempotent, so it is safe to run again at any time. The `=` in `-t '=agent'`
+asks for an exact name: a bare `-t agent` also matches a session named by
+prefix, such as `agent-debug`, and would skip starting the loop.
 
 - **Heartbeat.** The loop writes `logs/heartbeat` in the workspace each
   iteration. Check liveness with the workspace's absolute path, so the check
