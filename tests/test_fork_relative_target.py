@@ -127,3 +127,20 @@ def test_agent_name_that_breaks_toml_is_rejected(tmp_path: Path, name: str) -> N
     assert result.returncode != 0
     assert "invalid agent name" in result.stderr, result.stdout + result.stderr
     assert not target.exists()
+
+
+def test_fork_gptodo_ignores_callers_tasks_dir(tmp_path: Path) -> None:
+    """A caller's GPTODO_TASKS_DIR (another agent's tasks/) must not leak in."""
+    env = _fork_env(tmp_path)
+    stub_bin = tmp_path / "stub-bin"
+    seen = tmp_path / "gptodo-tasks-dir"
+    (stub_bin / "gptodo").write_text(
+        f'#!/bin/sh\nprintf %s "$GPTODO_TASKS_DIR" > "{seen}"\n'
+        '[ -f "$GPTODO_TASKS_DIR/initial-agent-setup.md" ] || '
+        "{ echo 'Task not found: initial-agent-setup'; exit 1; }\n"
+    )
+    (stub_bin / "gptodo").chmod(0o755)
+    env["GPTODO_TASKS_DIR"] = str(tmp_path / "parent-agent" / "tasks")
+    result = _fork(tmp_path, env, "./rover", "Rover")
+    assert result.returncode == 0, result.stdout + result.stderr
+    assert Path(seen.read_text()).resolve() == (tmp_path / "work/rover/tasks").resolve()
