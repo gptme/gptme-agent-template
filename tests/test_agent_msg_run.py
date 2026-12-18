@@ -482,8 +482,28 @@ def test_forged_pending_row_from_a_newline_subject_is_not_dispatched(
     r = _run(w)
     assert r.returncode == 1, r.stderr
     assert "header says '1'" in r.stdout
+    # The log names every row seen, so an operator can find the message to clear.
+    assert MSG in r.stdout and "PLANTED.md" in r.stdout
+    assert "ack it by hand" in r.stdout
     assert _launch_count(w) == 0
     assert not (tmp_path / "PLANTED.md").exists()
+
+
+def test_header_count_with_no_parsable_rows_is_refused_and_keeps_counters(
+    tmp_path: Path,
+) -> None:
+    # A header that promises a row the listing does not carry is inconsistent,
+    # not "nothing pending": it must not reset the attempt counters.
+    w = _workspace(tmp_path, [MSG])
+    counter = tmp_path / "state" / "attempts" / MSG
+    counter.parent.mkdir(parents=True, exist_ok=True)
+    counter.write_text("2\n")
+    _exe(tmp_path / "gptmail", "printf '1 message(s) awaiting reply:\\n'\n")
+    r = _run(w)
+    assert r.returncode == 1, r.stderr
+    assert "header says '1'" in r.stdout
+    assert counter.read_text() == "2\n"
+    assert _launch_count(w) == 0
 
 
 def test_forged_row_with_a_matching_header_is_still_name_checked(

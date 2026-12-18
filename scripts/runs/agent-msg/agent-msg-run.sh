@@ -74,8 +74,11 @@ mapfile -t PENDING_RAW < <(printf '%s\n' "$PENDING_OUT" | sed -nE 's/^[[:space:]
 # because a forged row can name any real inbox file, including one `pending`
 # suppressed on purpose (no-reply patterns, reply window, already acked).
 EXPECTED="$(printf '%s\n' "$PENDING_OUT" | sed -nE '1s/^([0-9]+) message\(s\) awaiting reply:.*/\1/p')"
-if [ "${#PENDING_RAW[@]}" -gt 0 ] && [ "${#PENDING_RAW[@]}" != "${EXPECTED:-}" ]; then
-    log "ERROR: pending lists ${#PENDING_RAW[@]} rows but its header says '${EXPECTED:-none}'; a subject may have forged rows. Not launching"
+if { [ -n "$EXPECTED" ] || [ "${#PENDING_RAW[@]}" -gt 0 ]; } && [ "${#PENDING_RAW[@]}" != "${EXPECTED:-}" ]; then
+    # Fail closed on purpose: one stuck run is cheaper than a paid, permission-skipping
+    # session launched on a forged name. Name the rows so an operator can find the
+    # message whose subject carries the newline and ack it by hand.
+    log "ERROR: pending lists ${#PENDING_RAW[@]} rows but its header says '${EXPECTED:-none}'; a subject may have forged rows. Not launching. Rows seen: $(printf '%q ' "${PENDING_RAW[@]}"). Find the message whose subject spans lines and ack it by hand"
     exit 1
 fi
 # Rows that pass are also name-checked: the generated shape, and a file in the
