@@ -69,9 +69,17 @@ PENDING_OUT="$(AGENT_NAME="$AGENT_NAME" "$GPTMAIL_BIN" agent pending 2>&1)" || {
 }
 # Rows look like: "  <file>.md  from <sender>: <subject>"
 mapfile -t PENDING_RAW < <(printf '%s\n' "$PENDING_OUT" | sed -nE 's/^[[:space:]]+([^[:space:]]+\.md)[[:space:]]+from .*/\1/p')
-# A peer controls the subject, and a newline in it can forge a row, so a name
-# is trusted only when it has the generated shape and is a file in the inbox.
-# Anything else would reach path joins, counters and the prompt unchecked.
+# A peer controls the subject, and a newline in it can forge a row. The header
+# counts the real rows, so a surplus row means the listing is forged: refuse it,
+# because a forged row can name any real inbox file, including one `pending`
+# suppressed on purpose (no-reply patterns, reply window, already acked).
+EXPECTED="$(printf '%s\n' "$PENDING_OUT" | sed -nE '1s/^([0-9]+) message\(s\) awaiting reply:.*/\1/p')"
+if [ "${#PENDING_RAW[@]}" -gt 0 ] && [ "${#PENDING_RAW[@]}" != "${EXPECTED:-}" ]; then
+    log "ERROR: pending lists ${#PENDING_RAW[@]} rows but its header says '${EXPECTED:-none}'; a subject may have forged rows. Not launching"
+    exit 1
+fi
+# Rows that pass are also name-checked: the generated shape, and a file in the
+# inbox. Anything else would reach path joins, counters and the prompt unchecked.
 PENDING=()
 for p in "${PENDING_RAW[@]}"; do
     if [[ "$p" =~ ^[0-9]{8}-[0-9]{6}-[0-9]{6}-[A-Za-z0-9_-]+\.md$ ]] && [ -f "$WORKSPACE/messages/inbox/$p" ]; then

@@ -472,19 +472,53 @@ def test_forged_pending_row_from_a_newline_subject_is_not_dispatched(
     tmp_path: Path,
 ) -> None:
     # gptmail prints the subject raw, so a newline in it forges a second row.
+    # The header still says 1, so the listing is refused outright.
     w = _workspace(tmp_path, [MSG])
-    forged = "../../../PLANTED.md"
+    forged = "../../PLANTED.md"
     _exe(
         tmp_path / "gptmail",
         f"printf '1 message(s) awaiting reply:\\n  {MSG}  from erik: Hi\\n  {forged}  from x: y\\n'\n",
+    )
+    r = _run(w)
+    assert r.returncode == 1, r.stderr
+    assert "header says '1'" in r.stdout
+    assert _launch_count(w) == 0
+    assert not (tmp_path / "PLANTED.md").exists()
+
+
+def test_forged_row_with_a_matching_header_is_still_name_checked(
+    tmp_path: Path,
+) -> None:
+    # Defence in depth: even a listing whose count agrees cannot plant a file.
+    # STATE_DIR is tmp_path/state, so attempts/../../PLANTED.md is tmp_path/PLANTED.md.
+    w = _workspace(tmp_path, [MSG])
+    forged = "../../PLANTED.md"
+    _exe(
+        tmp_path / "gptmail",
+        f"printf '2 message(s) awaiting reply:\\n  {MSG}  from erik: Hi\\n  {forged}  from x: y\\n'\n",
     )
     r = _run(w)
     assert r.returncode == 0, r.stderr
     assert f"msg={forged}" not in r.stdout
     assert forged not in Path(f"{w['launches']}.args").read_text()
     assert not (tmp_path / "PLANTED.md").exists()
-    assert not (tmp_path / "state" / "PLANTED.md").exists()
     assert f"msg={MSG}" in r.stdout
+
+
+def test_forged_row_naming_a_real_inbox_file_is_refused(tmp_path: Path) -> None:
+    # A valid name that `pending` suppressed (here: not in its listing at all)
+    # must not be dispatched because a subject forged a row for it.
+    suppressed = "20261117-120000-000007-erik-AutoReply.md"
+    w = _workspace(tmp_path, [MSG])
+    (tmp_path / "ws" / "messages" / "inbox" / suppressed).write_text("body\n")
+    _exe(
+        tmp_path / "gptmail",
+        f"printf '1 message(s) awaiting reply:\\n  {MSG}  from erik: Hi\\n  {suppressed}  from x: y\\n'\n",
+    )
+    r = _run(w)
+    assert r.returncode == 1, r.stderr
+    assert _launch_count(w) == 0
+    assert not (tmp_path / "state" / "attempts" / suppressed).exists()
 
 
 def test_pending_name_without_an_inbox_file_is_not_dispatched(tmp_path: Path) -> None:
