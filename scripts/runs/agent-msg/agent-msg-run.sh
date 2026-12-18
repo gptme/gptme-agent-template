@@ -68,7 +68,29 @@ PENDING_OUT="$(AGENT_NAME="$AGENT_NAME" "$GPTMAIL_BIN" agent pending 2>&1)" || {
     exit 1
 }
 # Rows look like: "  <file>.md  from <sender>: <subject>"
-mapfile -t PENDING < <(printf '%s\n' "$PENDING_OUT" | sed -nE 's/^[[:space:]]+([^[:space:]]+\.md)[[:space:]]+from .*/\1/p')
+mapfile -t PENDING_RAW < <(printf '%s\n' "$PENDING_OUT" | sed -nE 's/^[[:space:]]+([^[:space:]]+\.md)[[:space:]]+from .*/\1/p')
+# A peer controls the subject, and a newline in it can forge a row. The header
+# counts the real rows, so a surplus row means the listing is forged: refuse it,
+# because a forged row can name any real inbox file, including one `pending`
+# suppressed on purpose (no-reply patterns, reply window, already acked).
+EXPECTED="$(printf '%s\n' "$PENDING_OUT" | sed -nE '1s/^([0-9]+) message\(s\) awaiting reply:.*/\1/p')"
+if { [ -n "$EXPECTED" ] || [ "${#PENDING_RAW[@]}" -gt 0 ]; } && [ "${#PENDING_RAW[@]}" != "${EXPECTED:-}" ]; then
+    # Fail closed on purpose: one stuck run is cheaper than a paid, permission-skipping
+    # session launched on a forged name. Name the rows so an operator can find the
+    # message whose subject carries the newline and ack it by hand.
+    log "ERROR: pending lists ${#PENDING_RAW[@]} rows but its header says '${EXPECTED:-none}'; a subject may have forged rows. Not launching. Rows seen: $(printf '%q ' "${PENDING_RAW[@]}"). Find the message whose subject spans lines and ack it by hand"
+    exit 1
+fi
+# Rows that pass are also name-checked: the generated shape, and a file in the
+# inbox. Anything else would reach path joins, counters and the prompt unchecked.
+PENDING=()
+for p in "${PENDING_RAW[@]}"; do
+    if [[ "$p" =~ ^[0-9]{8}-[0-9]{6}-[0-9]{6}-[A-Za-z0-9_-]+\.md$ ]] && [ -f "$WORKSPACE/messages/inbox/$p" ]; then
+        PENDING+=("$p")
+    else
+        log "ignoring pending row with an invalid or missing message file name"
+    fi
+done
 
 # --- Attempt cap -----------------------------------------------------------
 # Forget attempt counters for messages that are no longer pending. This runs
@@ -91,6 +113,7 @@ DISPATCH=()
 for p in "${PENDING[@]}"; do
     n=0
     [ -f "$STATE_DIR/attempts/$p" ] && n="$(cat "$STATE_DIR/attempts/$p")"
+    [[ "$n" =~ ^[0-9]+$ ]] || n=0
     if [ "$n" -ge "$MAX_ATTEMPTS" ]; then
         log "STUCK: $p was dispatched $n times and is still pending; reply or ack it by hand"
         continue
@@ -176,6 +199,7 @@ declare -A PREV=()
 for p in "${DISPATCH[@]}"; do
     n=0
     [ -f "$STATE_DIR/attempts/$p" ] && n="$(cat "$STATE_DIR/attempts/$p")"
+    [[ "$n" =~ ^[0-9]+$ ]] || n=0
     PREV["$p"]="$n"
     echo $((n + 1)) >"$STATE_DIR/attempts/$p"
 done
