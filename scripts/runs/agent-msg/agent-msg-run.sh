@@ -68,7 +68,18 @@ PENDING_OUT="$(AGENT_NAME="$AGENT_NAME" "$GPTMAIL_BIN" agent pending 2>&1)" || {
     exit 1
 }
 # Rows look like: "  <file>.md  from <sender>: <subject>"
-mapfile -t PENDING < <(printf '%s\n' "$PENDING_OUT" | sed -nE 's/^[[:space:]]+([^[:space:]]+\.md)[[:space:]]+from .*/\1/p')
+mapfile -t PENDING_RAW < <(printf '%s\n' "$PENDING_OUT" | sed -nE 's/^[[:space:]]+([^[:space:]]+\.md)[[:space:]]+from .*/\1/p')
+# A peer controls the subject, and a newline in it can forge a row, so a name
+# is trusted only when it has the generated shape and is a file in the inbox.
+# Anything else would reach path joins, counters and the prompt unchecked.
+PENDING=()
+for p in "${PENDING_RAW[@]}"; do
+    if [[ "$p" =~ ^[0-9]{8}-[0-9]{6}-[0-9]{6}-[A-Za-z0-9_-]+\.md$ ]] && [ -f "$WORKSPACE/messages/inbox/$p" ]; then
+        PENDING+=("$p")
+    else
+        log "ignoring pending row with an invalid or missing message file name"
+    fi
+done
 
 # --- Attempt cap -----------------------------------------------------------
 # Forget attempt counters for messages that are no longer pending. This runs
@@ -91,6 +102,7 @@ DISPATCH=()
 for p in "${PENDING[@]}"; do
     n=0
     [ -f "$STATE_DIR/attempts/$p" ] && n="$(cat "$STATE_DIR/attempts/$p")"
+    [[ "$n" =~ ^[0-9]+$ ]] || n=0
     if [ "$n" -ge "$MAX_ATTEMPTS" ]; then
         log "STUCK: $p was dispatched $n times and is still pending; reply or ack it by hand"
         continue
@@ -176,6 +188,7 @@ declare -A PREV=()
 for p in "${DISPATCH[@]}"; do
     n=0
     [ -f "$STATE_DIR/attempts/$p" ] && n="$(cat "$STATE_DIR/attempts/$p")"
+    [[ "$n" =~ ^[0-9]+$ ]] || n=0
     PREV["$p"]="$n"
     echo $((n + 1)) >"$STATE_DIR/attempts/$p"
 done
