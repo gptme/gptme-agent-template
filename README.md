@@ -282,6 +282,19 @@ report does not mean its paths or model are configured.<!--/template-->
   Use the backend-specific scheduling instructions in
   [`scripts/runs/autonomous/README.md`](./scripts/runs/autonomous/README.md) for Claude Code.
 
+To check optional login failover without running a model, use `make check-inference`
+with uv installed. It exercises the pinned contrib selector with temporary files
+and fake executables. No backup is enabled. To try a newer contrib checkout
+before changing your pin, use `make check-inference CONTRIB_DIR=/path/to/checkout`.
+
+Older agents without this Make target can run the same check from the candidate
+contrib directory with
+`uv run --isolated --frozen --package gptme-runloops python scripts/check-inference-failover.py`.
+After it passes, update the submodule to that reviewed revision and refresh the
+runner's dependencies. See [the integration guide](gptme-contrib/docs/inference-failover.md)
+for the restricted prompt, login checks and optional second subscription.
+The standard launchers continue to use one backend each.
+
 After configuring inference, test your chosen launcher directly from the workspace:
 
 ```sh

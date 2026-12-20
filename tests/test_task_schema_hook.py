@@ -53,7 +53,16 @@ def test_task_hook_uses_one_schema_and_staged_files(tmp_path: Path) -> None:
     files = []
     for state in result.stdout.split():
         path = tasks / f"{state}.md"
-        path.write_text(f"---\nstate: {state}\ncreated: 2026-11-13\n---\n# Task\n")
+        # A waiting task needs a checkable condition for the sweep. Otherwise
+        # lint reports only the count of tasks with warnings, not all inputs.
+        gate = (
+            "gate:\n  kind: time\n  deadline: 2099-01-01\n"
+            if state == "waiting"
+            else ""
+        )
+        path.write_text(
+            f"---\nstate: {state}\ncreated: 2026-11-13\n{gate}---\n# Task\n"
+        )
         files.append(str(path.relative_to(tmp_path)))
     # An unrelated invalid task must not block this staged-file invocation.
     (tasks / "unstaged.md").write_text("---\nstate: bogus\n---\n")

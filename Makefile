@@ -1,4 +1,4 @@
-.PHONY: help install-precommit install-dotfiles format check test typecheck context stats
+.PHONY: help install-precommit install-dotfiles format check test check-inference typecheck context stats
 
 # to fix `git grep` for users with PAGER set
 PAGER=cat
@@ -31,6 +31,13 @@ test:  ## Run tests (if any exist)
 	else \
 		echo "No tests found"; \
 	fi
+
+# Test a candidate before updating a fork's gitlink with CONTRIB_DIR=/path/to/checkout.
+CONTRIB_DIR ?= gptme-contrib
+check-inference:  ## Replay login expiry and retry checks without an account
+	@test -f "$(CONTRIB_DIR)/scripts/check-inference-failover.py" || { \
+		echo "Missing auth backup check. Initialize gptme-contrib or select a newer checkout with CONTRIB_DIR." >&2; exit 1; }
+	cd "$(CONTRIB_DIR)" && uv run --isolated --frozen --package gptme-runloops python scripts/check-inference-failover.py
 
 typecheck:  ## Run type checking (mypy)
 	$(PRE_COMMIT) run mypy --all-files
