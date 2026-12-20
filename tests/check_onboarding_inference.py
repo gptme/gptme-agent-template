@@ -63,15 +63,18 @@ exit 1
         env=env,
         cwd=agent,
         capture_output=True,
+        text=True,
+        errors="replace",
         timeout=60,
     )
     if run.returncode != 1 or not (root / "attempts").exists():
         raise SystemExit(
-            f"Launcher failed to propagate a login error after context injection (exit {run.returncode})"
+            f"Launcher failed to propagate a login error after context injection (exit {run.returncode})\n"
+            f"stdout\n{run.stdout}\nstderr\n{run.stderr}"
         )
     if (root / "attempts").read_text() != "attempt\n":
         raise SystemExit("expected exactly one primary launch")
-    if b"this login reached its time limit" not in run.stderr:
+    if "this login reached its time limit" not in run.stderr:
         raise SystemExit("login expiry lost at launcher boundary")
 
 
