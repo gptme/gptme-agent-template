@@ -77,6 +77,14 @@ jobs:
           exit 1
         fi
 
+        # The template's MIT license must not carry over into created agents
+        if [ -e LICENSE ] || grep -qi "MIT license" README.md; then
+          echo "❌ Template license leaked into forked workspace"
+          exit 1
+        else
+          echo "✅ Template license not copied into fork"
+        fi
+
         # Regression test: verify no "gptme-agent" references remain
         # (except in .git/ and gptme-contrib/ submodule which are not user-facing)
         # Regression test for template string replacement

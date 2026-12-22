@@ -364,6 +364,12 @@ git submodule update --init --recursive
 ```
 
 Then follow the instructions in the output.
+
+## License
+
+This template is available under the [MIT license](./LICENSE). The license file is
+not copied into agents created from it: your agent's workspace is yours, you choose
+its license, and you don't need to include this notice.
 <!--/template-->
 
 ## Domain Agent Apps
