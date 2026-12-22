@@ -23,6 +23,7 @@ allowed_entries:
 
   # Build and maintenance
   - CHANGELOG.md
+  - LICENSE
   - Makefile
   - README.md
 
