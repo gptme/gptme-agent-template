@@ -229,6 +229,14 @@ jobs:
         cd "$GITHUB_WORKSPACE"
         python3 tests/check_onboarding_config.py "$RUNNER_TEMP/my-agent"
 
+    - name: Created workspace doesn't inherit the template's license
+      run: |
+        cd "$RUNNER_TEMP/my-agent"
+        if [ -e LICENSE ] || grep -qi "MIT license" README.md; then
+          echo "Template license leaked into the created workspace"
+          exit 1
+        fi
+
     - name: Replay an expired login through the foreground launcher
       run: python3 tests/check_onboarding_inference.py "$RUNNER_TEMP/my-agent"
 
