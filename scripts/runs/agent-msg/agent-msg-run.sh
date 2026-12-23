@@ -86,12 +86,14 @@ if { [ -n "$EXPECTED" ] || [ "${#PENDING_RAW[@]}" -gt 0 ]; } && [ "${#PENDING_RA
 fi
 # Rows that pass are also name-checked: the generated shape, and a file in the
 # inbox. Anything else would reach path joins, counters and the prompt unchecked.
+# gptmail keeps Unicode letters in the sender and subject, and [A-Za-z] misses
+# them depending on the locale, so exclude what a name cannot contain instead.
 PENDING=()
 for p in "${PENDING_RAW[@]}"; do
-    if [[ "$p" =~ ^[0-9]{8}-[0-9]{6}-[0-9]{6}-[A-Za-z0-9_-]+\.md$ ]] && [ -f "$WORKSPACE/messages/inbox/$p" ]; then
+    if [[ "$p" =~ ^[0-9]{8}-[0-9]{6}-[0-9]{6}-[^/[:space:][:cntrl:]]+\.md$ ]] && [ -f "$WORKSPACE/messages/inbox/$p" ]; then
         PENDING+=("$p")
     else
-        log "ignoring pending row with an invalid or missing message file name"
+        log "ignoring pending row with an invalid or missing message file name: $(printf '%q' "$p")"
     fi
 done
 
