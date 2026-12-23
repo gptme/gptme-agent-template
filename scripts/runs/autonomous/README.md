@@ -263,7 +263,8 @@ journalctl --user -u agent-autonomous.service -f
 ## Customization Tips
 
 ### Adjust Schedule
-Edit the timer's `OnCalendar` setting:
+Run `gptme-agent install` again from your workspace with another `--schedule`
+(it rewrites the timer, so changes made there by hand are lost):
 - `*:0/15` = Every 15 minutes
 - `*-*-* 06,10,14:00:00` = 6am, 10am, 2pm daily
 - `Mon-Fri *-*-* 08:00:00` = 8am on weekdays
@@ -272,6 +273,16 @@ Edit the timer's `OnCalendar` setting:
 Adjust `SCRIPT_TIMEOUT` in the script based on your schedule:
 - Hourly runs: 3000 seconds (50 minutes)
 - Every 2 hours: 6000 seconds (100 minutes)
+
+systemd has a limit of its own, `TimeoutStartSec` in the service. Keep it above
+`SCRIPT_TIMEOUT`, or systemd stops the run in the middle. Set it with
+`systemctl --user edit` and the name of your service; a change made that way
+survives the next install:
+
+```ini
+[Service]
+TimeoutStartSec=6600
+```
 
 ### Add Pre-Run Checks
 Add validation scripts before `gptme` execution:
