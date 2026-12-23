@@ -100,7 +100,10 @@ git submodule update --init --recursive
   by both `autonomous-run.sh` and `autonomous-run-cc.sh`. Skips when there's no
   trigger (no inbox / GitHub / stale-work activity) and you're inside the minimum
   interval since the last run. Exit contract: `0`=skip, `1`=run, `2`=error
-  (fails open — an error never silences a run).
+  (fails open — an error never silences a run). Without a trigger it lets one run
+  through every 24 hours, however often the timer fires; set
+  `SESSION_GATE_MAX_INTERVAL_HOURS` for more. A failed run does not count: the
+  next scheduled run tries again.
 - **Quota gate** (`gptme-contrib/scripts/quota-gate.sh`): Claude Code runner only.
   Skips when your Claude subscription quota is near-exhausted. Not wired into the
   gptme runner — that runner is the failover when the Claude subscription is
