@@ -496,3 +496,16 @@ def test_failed_run_is_tried_again(tmp_path: Path, before: str | None) -> None:
     agent.write_text(works)
     assert _run(tmp_path).returncode == 0
     assert "today" in state.read_text()
+
+
+def test_failure_before_the_session_is_tried_again(tmp_path: Path) -> None:
+    """The gate has already noted the run when an unfinished merge stops it."""
+    marker = _setup_workspace(tmp_path)
+    contrib = tmp_path / "gptme-contrib" / "scripts" / "runs" / "autonomous"
+    (contrib / "session-gate.py").write_text(FAKE_GATE)
+    (tmp_path / "bin" / "git").write_text(
+        '#!/bin/bash\n[[ "$*" != *MERGE_HEAD ]] || echo "$0"\n'
+    )
+    assert _run(tmp_path).returncode == 1
+    assert _run(tmp_path).returncode == 1, "the run after a failure was skipped"
+    assert not marker.exists()

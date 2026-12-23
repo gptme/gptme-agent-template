@@ -456,3 +456,39 @@ def test_failed_run_is_tried_again(tmp_path: Path, before: str | None) -> None:
     agent.write_text(works)
     assert _run(tmp_path) == 0
     assert "today" in state.read_text()
+
+
+@pytest.mark.parametrize("failure", ["unfinished merge", "system prompt"])
+def test_failure_before_the_session_is_tried_again(
+    tmp_path: Path, failure: str
+) -> None:
+    """The gate has already noted the run when these stop the launcher."""
+    _setup_workspace(tmp_path)
+    contrib = tmp_path / "gptme-contrib" / "scripts" / "runs" / "autonomous"
+    (contrib / "session-gate.py").write_text(FAKE_GATE)
+    if failure == "unfinished merge":
+        broken = tmp_path / "bin" / "git"
+        broken.write_text('#!/bin/bash\n[[ "$*" != *MERGE_HEAD ]] || echo "$0"\n')
+    else:
+        broken = tmp_path / "scripts" / "build-system-prompt.sh"
+        broken.write_text("#!/bin/bash\nexit 1\n")
+    assert _run(tmp_path) == 1
+    assert _run(tmp_path) == 1, "the run after a failure was skipped"
+
+
+def test_timed_out_run_counts(tmp_path: Path) -> None:
+    _setup_workspace(tmp_path)
+    contrib = tmp_path / "gptme-contrib" / "scripts" / "runs" / "autonomous"
+    (contrib / "session-gate.py").write_text(FAKE_GATE)
+    (tmp_path / "bin" / "claude").write_text("#!/bin/bash\nexit 124\n")
+    assert _run(tmp_path) == 124
+    assert _run(tmp_path) == 0, "a run that used up its time was repeated"
+
+
+def test_failed_run_keeps_a_journal_the_caller_reserved(tmp_path: Path) -> None:
+    _setup_workspace(tmp_path)
+    (tmp_path / "bin" / "claude").write_text("#!/bin/bash\nexit 1\n")
+    journal = tmp_path / "reserved.md"
+    journal.touch()
+    assert _run(tmp_path, {"AGENT_JOURNAL_PATH": str(journal)}) == 1
+    assert journal.exists()
