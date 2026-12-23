@@ -563,6 +563,25 @@ def test_forged_row_naming_a_real_inbox_file_is_refused(tmp_path: Path) -> None:
     assert not (tmp_path / "state" / "attempts" / suppressed).exists()
 
 
+@pytest.mark.parametrize("locale", ["C", "C.UTF-8"])
+@pytest.mark.parametrize(
+    "name",
+    [
+        "20261117-120000-000007-erik-$(id).md",
+        "20261117-120000-000007-erik-a;b.md",
+        "20261117-120000-000007-erik-a\u202eb.md",
+    ],
+)
+def test_real_inbox_file_with_unsafe_characters_is_refused(
+    tmp_path: Path, name: str, locale: str
+) -> None:
+    w = _workspace(tmp_path, [name])
+    w["env"]["LC_ALL"] = locale
+    r = _run(w)
+    assert r.returncode == 0, r.stderr
+    assert _launch_count(w) == 0, r.stdout
+
+
 def test_pending_name_without_an_inbox_file_is_not_dispatched(tmp_path: Path) -> None:
     ghost = "20261117-120000-000009-erik-Ghost.md"
     w = _workspace(tmp_path, [MSG])

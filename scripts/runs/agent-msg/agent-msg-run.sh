@@ -84,10 +84,16 @@ fi
 # Rows that pass are also name-checked: the generated shape, and a file in the
 # inbox. Anything else would reach path joins, counters and the prompt unchecked.
 # gptmail keeps Unicode letters in the sender and subject, and [A-Za-z] misses
-# them depending on the locale, so exclude what a name cannot contain instead.
+# them depending on the locale, so exclude what a name cannot contain instead:
+# whitespace, control characters and punctuation other than - and _. The locale
+# is pinned because under C the bytes of invisible characters pass these classes.
+is_message_name() {
+    local LC_ALL=C.UTF-8
+    [[ "$1" =~ ^[0-9]{8}-[0-9]{6}-[0-9]{6}-([^[:space:][:cntrl:][:punct:]]|[-_])+\.md$ ]]
+}
 PENDING=()
 for p in "${PENDING_RAW[@]}"; do
-    if [[ "$p" =~ ^[0-9]{8}-[0-9]{6}-[0-9]{6}-[^/[:space:][:cntrl:]]+\.md$ ]] && [ -f "$WORKSPACE/messages/inbox/$p" ]; then
+    if is_message_name "$p" && [ -f "$WORKSPACE/messages/inbox/$p" ]; then
         PENDING+=("$p")
     else
         log "ignoring pending row with an invalid or missing message file name: $(printf '%q' "$p")"
