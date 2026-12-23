@@ -422,3 +422,37 @@ def test_pull_with_autostash_conflict_stops_run(tmp_path: Path) -> None:
     ).strip(), "setup: the autostash should conflict"
     assert result.returncode == 1, result.stdout + result.stderr
     assert "unmerged files" in result.stdout
+
+
+FAKE_GATE = """
+import json, os, sys
+from pathlib import Path
+state = Path(os.environ["HOME"], "state", "session-gate.json")
+if state.exists() and "today" in state.read_text():
+    sys.exit(0)
+state.parent.mkdir(exist_ok=True)
+state.write_text(json.dumps({"last_allowed_at": "today"}))
+sys.exit(1)
+"""
+
+
+@pytest.mark.parametrize("before", [None, '{"last_allowed_at": "yesterday"}'])
+def test_failed_run_is_tried_again(tmp_path: Path, before: str | None) -> None:
+    """A failed session must not count as the gate's run: the next scheduled
+    run would skip with exit 0, and the owner would see a healthy service."""
+    _setup_workspace(tmp_path)
+    contrib = tmp_path / "gptme-contrib" / "scripts" / "runs" / "autonomous"
+    (contrib / "session-gate.py").write_text(FAKE_GATE)
+    state = tmp_path / "state" / "session-gate.json"
+    if before:
+        state.parent.mkdir()
+        state.write_text(before)
+    agent = tmp_path / "bin" / "claude"
+    works = agent.read_text()
+    agent.write_text("#!/bin/bash\nexit 1\n")
+    assert _run(tmp_path) == 1
+    assert _run(tmp_path) == 1, "the run after a failure was skipped"
+    assert not list((tmp_path / "journal").rglob("*.md")), "empty journal left"
+    agent.write_text(works)
+    assert _run(tmp_path) == 0
+    assert "today" in state.read_text()

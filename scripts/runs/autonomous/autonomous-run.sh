@@ -106,6 +106,21 @@ fi
 # Bypass: FORCE_SESSION=1, or a TTY stdin (direct manual run). Scheduled
 # systemd/cron invocations have no TTY and still go through the gate.
 CONTRIB_DIR="$WORKSPACE/gptme-contrib/scripts"
+
+# The session gate notes a run as done before the session starts. If the session
+# then fails (expired login, no provider), put the old note back: otherwise the
+# next scheduled runs skip with exit 0, for up to a day, and look healthy.
+GATE_STATE="${SESSION_GATE_STATE_FILE:-state/session-gate.json}"
+[[ "$GATE_STATE" = /* ]] || GATE_STATE="$WORKSPACE/$GATE_STATE"
+GATE_STATE_BEFORE="$(cat "$GATE_STATE" 2>/dev/null || true)"
+uncount_failed_run() {
+    [ -f "$GATE_STATE" ] || return 0
+    if [ -n "$GATE_STATE_BEFORE" ]; then
+        printf '%s\n' "$GATE_STATE_BEFORE" > "$GATE_STATE"
+    else
+        rm -f "$GATE_STATE"
+    fi
+}
 if [ "${FORCE_SESSION:-0}" = "1" ]; then
     log "FORCE_SESSION=1 — skipping session gate"
 elif [ -t 0 ]; then
@@ -364,6 +379,7 @@ elif [ "$EXIT_CODE" -eq 124 ]; then
     log "WARNING: Autonomous run timed out after ${SCRIPT_TIMEOUT}s"
     exit 124
 else
-    log "ERROR: Autonomous run failed with exit code $EXIT_CODE"
+    log "ERROR: Autonomous run failed with exit code $EXIT_CODE; the next scheduled run tries again"
+    uncount_failed_run
     exit "$EXIT_CODE"
 fi

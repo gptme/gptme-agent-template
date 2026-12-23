@@ -113,6 +113,21 @@ log "=== $AGENT_NAME autonomous run starting (backend: claude-code, model: $MODE
 # checkout still runs (Tier 0 — the runner always functions, gates only tighten it).
 # Set FORCE_SESSION=1 to bypass both (manual/debug runs).
 CONTRIB_DIR="$WORKSPACE/gptme-contrib/scripts"
+
+# The session gate notes a run as done before the session starts. If the session
+# then fails (expired login, no provider), put the old note back: otherwise the
+# next scheduled runs skip with exit 0, for up to a day, and look healthy.
+GATE_STATE="${SESSION_GATE_STATE_FILE:-state/session-gate.json}"
+[[ "$GATE_STATE" = /* ]] || GATE_STATE="$WORKSPACE/$GATE_STATE"
+GATE_STATE_BEFORE="$(cat "$GATE_STATE" 2>/dev/null || true)"
+uncount_failed_run() {
+    [ -f "$GATE_STATE" ] || return 0
+    if [ -n "$GATE_STATE_BEFORE" ]; then
+        printf '%s\n' "$GATE_STATE_BEFORE" > "$GATE_STATE"
+    else
+        rm -f "$GATE_STATE"
+    fi
+}
 if [ "${FORCE_SESSION:-0}" != "1" ]; then
     # Quota gate: skip when the Claude subscription quota is near-exhausted, so
     # scheduled runs don't burn the last of a weekly budget on low-value work.
@@ -345,6 +360,11 @@ timeout "$SCRIPT_TIMEOUT" bash -c 'exec 8>&- "$@"' _ claude -p \
 
 if [ $EXIT_CODE -eq 124 ]; then
     log "Session timed out after ${SCRIPT_TIMEOUT}s"
+elif [ $EXIT_CODE -ne 0 ]; then
+    log "ERROR: session failed (exit $EXIT_CODE); the next scheduled run tries again"
+    uncount_failed_run
+    # Do not leave the reserved journal behind when nothing was written to it.
+    [ -s "$AGENT_JOURNAL_PATH" ] || rm -f "$AGENT_JOURNAL_PATH"
 fi
 
 # Safety net: push any uncommitted work
