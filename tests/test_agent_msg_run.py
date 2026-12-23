@@ -15,6 +15,8 @@ import time
 from datetime import datetime, timezone
 from pathlib import Path
 
+import pytest
+
 SCRIPT = (
     Path(__file__).resolve().parents[1]
     / "scripts"
@@ -101,6 +103,26 @@ def test_nothing_pending_starts_no_session(tmp_path: Path) -> None:
     assert r.returncode == 0
     assert "nothing pending" in r.stdout
     assert _launch_count(w) == 0
+
+
+@pytest.mark.parametrize("locale", ["C", "C.UTF-8"])
+@pytest.mark.parametrize(
+    "name",
+    [
+        "20261117-120000-000001-erik-Återkoppling-på-PR.md",
+        "20261117-120000-000001-erik-会议时间.md",
+        "20261117-120000-000001-Jürgen-Grüße.md",
+    ],
+)
+def test_non_ascii_message_name_is_dispatched(
+    tmp_path: Path, name: str, locale: str
+) -> None:
+    # gptmail builds names with str.isalnum(), which keeps Unicode letters.
+    w = _workspace(tmp_path, [name])
+    w["env"]["LC_ALL"] = locale
+    r = _run(w)
+    assert r.returncode == 0, r.stderr
+    assert _launch_count(w) == 1, r.stdout
 
 
 def test_pending_message_launches_one_session_with_timestamps(tmp_path: Path) -> None:
