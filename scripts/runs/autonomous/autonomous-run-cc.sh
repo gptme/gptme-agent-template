@@ -7,7 +7,7 @@
 # SETUP REQUIRED:
 # 1. Install Claude Code: npm install -g @anthropic-ai/claude-code
 # 2. Authenticate: claude /login (requires browser for OAuth)
-# 3. Customize AGENT_NAME and WORKSPACE below
+# 3. Check AGENT_NAME (filled in by scripts/fork.sh) and MODEL below
 # 4. Set up systemd timer (see dotfiles/.config/systemd/user/)
 #
 # Usage:

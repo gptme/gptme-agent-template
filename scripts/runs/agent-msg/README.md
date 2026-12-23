@@ -22,7 +22,7 @@ The units live in `dotfiles/.config/systemd/user/`.
 ## Install
 
 ```bash
-# 1. Set AGENT_NAME in scripts/runs/agent-msg/agent-msg-run.sh
+# 1. Check AGENT_NAME in scripts/runs/agent-msg/agent-msg-run.sh (filled in by scripts/fork.sh)
 # 2. Copy the units, drop the .example suffix, fix paths and PATH
 cd dotfiles/.config/systemd/user
 for u in path service timer; do cp agent-msg-run.$u.example ~/.config/systemd/user/agent-msg-run.$u; done

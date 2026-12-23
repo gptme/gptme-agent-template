@@ -30,21 +30,20 @@ and Pi status.
 
 ### 1. Choose Your Backend
 
-**gptme backend**: Edit `autonomous-run.sh` and update the configuration section:
+`AGENT_NAME` is filled in when the workspace is created, and `WORKSPACE` is
+detected from the script's location. Review the rest of the configuration section.
+
+**gptme backend** (`autonomous-run.sh`):
 
 ```bash
-AGENT_NAME="YourAgent"
-WORKSPACE="/path/to/your/workspace"
 REPO_OWNER="your-github-username"
 REPO_NAME="your-agent-workspace"
 SCRIPT_TIMEOUT=3000
 ```
 
-**Claude Code backend**: Edit `autonomous-run-cc.sh`:
+**Claude Code backend** (`autonomous-run-cc.sh`):
 
 ```bash
-AGENT_NAME="YourAgent"
-# WORKSPACE auto-detects from script location
 MODEL="sonnet"  # or "opus"
 ```
 
