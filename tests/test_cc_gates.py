@@ -209,6 +209,21 @@ def test_missing_flock_refuses_run_even_when_budget_gates_are_bypassed(
     assert not _lockfile(tmp_path).exists()
 
 
+def test_finds_programs_in_local_bin(tmp_path: Path) -> None:
+    """systemd services start without ~/.local/bin, where pipx installs gptme."""
+    _setup_workspace(tmp_path)
+    local_bin = tmp_path / ".local" / "bin"
+    local_bin.mkdir(parents=True)
+    tool = local_bin / "gptme-util"
+    tool.write_text("#!/bin/bash\nexit 0\n")
+    tool.chmod(0o755)
+    (tmp_path / "scripts" / "build-system-prompt.sh").write_text(
+        "#!/bin/bash\ngptme-util\n"
+    )
+    result = _run_result(tmp_path)
+    assert result.returncode == 0, result.stdout + result.stderr
+
+
 def test_force_session_bypasses_gates(tmp_path: Path) -> None:
     """FORCE_SESSION=1 skips both gate scripts entirely."""
     _setup_workspace(tmp_path)
