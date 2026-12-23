@@ -15,7 +15,8 @@
 #   - Every dispatch logs msg_ts (from the file name) and launched_at so the
 #     send->pickup latency can be read from the journal. See README.md.
 #
-# SETUP: set AGENT_NAME, then install the three agent-msg-run.*.example units
+# SETUP: check AGENT_NAME (filled in by scripts/fork.sh), then install the three
+# agent-msg-run.*.example units
 # (see README.md in this directory).
 
 set -euo pipefail

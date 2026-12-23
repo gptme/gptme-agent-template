@@ -108,7 +108,22 @@ def test_agent_name_with_perl_metacharacters_is_literal(tmp_path: Path) -> None:
     name = "R2@D2/x$y"
     result = _fork(tmp_path, env, str(tmp_path / "work" / "droid"), name)
     assert result.returncode == 0, result.stdout + result.stderr
-    toml = (tmp_path / "work" / "droid" / "gptme.toml").read_text()
+    droid = tmp_path / "work" / "droid"
+    # The launchers get the name too, as a literal bash string without the slash
+    # (it is part of their lock file names).
+    launchers = sorted((droid / "scripts" / "runs").rglob("*.sh"))
+    assert len(launchers) == 3, launchers
+    for launcher in launchers:
+        line = re.search(r"^AGENT_NAME=.*$", launcher.read_text(), re.MULTILINE)
+        assert line, launcher
+        shown = subprocess.run(
+            ["bash", "-c", f'{line[0]}\nprintf %s "$AGENT_NAME"'],
+            capture_output=True,
+            text=True,
+            check=True,
+        ).stdout
+        assert shown == "R2@D2-x$y", launcher
+    toml = (droid / "gptme.toml").read_text()
     assert f'"{name}"' in toml, toml[:400]
     try:
         import tomllib

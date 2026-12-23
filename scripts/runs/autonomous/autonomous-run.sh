@@ -2,12 +2,10 @@
 # Autonomous operation runner template for gptme agents
 # This script runs gptme in autonomous mode with conversation history and safety guidelines
 #
-# CUSTOMIZATION REQUIRED:
-# 1. Update AGENT_NAME with your agent's name
-# 2. Update WORKSPACE with your workspace path
-# 3. Update REPO_OWNER/REPO_NAME if using GitHub integration
-# 4. Customize the prompt template in the "Create autonomous operation prompt" section
-# 5. Adjust SCRIPT_TIMEOUT based on your scheduling needs
+# CUSTOMIZATION (AGENT_NAME is filled in by scripts/fork.sh; WORKSPACE is detected):
+# 1. Update REPO_OWNER/REPO_NAME if using GitHub integration
+# 2. Customize the prompt template in the "Create autonomous operation prompt" section
+# 3. Adjust SCRIPT_TIMEOUT based on your scheduling needs
 #
 # CONCURRENT EXECUTION:
 # This script does NOT support concurrent execution.
@@ -17,14 +15,18 @@
 set -e  # Exit on error
 
 # === CONFIGURATION (CUSTOMIZE THESE) ===
-AGENT_NAME="YourAgent"  # Replace with your agent's name
-WORKSPACE="/path/to/your/workspace"  # Replace with your workspace path
+AGENT_NAME="YourAgent"
+WORKSPACE="$(cd "$(dirname "$0")/../../.." && pwd)"
 # shellcheck disable=SC2034  # These are template placeholders for users to customize
 REPO_OWNER="your-github-username"  # Replace with your GitHub username
 # shellcheck disable=SC2034  # These are template placeholders for users to customize
 REPO_NAME="your-agent-workspace"  # Replace with your workspace repo name
 SCRIPT_TIMEOUT=3000  # 50 minutes in seconds (allows hourly scheduling with buffer)
 # ========================================
+
+# A systemd service does not read ~/.profile, so its PATH lacks the directory
+# where pipx and uv put gptme.
+export PATH="$PATH:$HOME/.local/bin"
 
 # Function to log with timestamp
 log() {

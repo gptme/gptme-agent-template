@@ -283,6 +283,14 @@ if [ "$WITH_AUTONOMOUS" = false ]; then
     } > "${TARGET_DIR}/scripts/runs/autonomous/README.md"
     # Strip autonomous sections from README
     perl -i -0pe 's/<!--autonomous-->.*?<!--\/autonomous-->\n?//gs' "${TARGET_DIR}/README.md"
+else
+    # Fill in the launchers' agent name, so they work without editing. It lands
+    # in a double-quoted bash string ($ and ` need escaping) and in lock file
+    # names (no slash).
+    find "${TARGET_DIR}/scripts/runs" -type f -name "*.sh" -print0 | while IFS= read -r -d '' file; do
+        NEW_AGENT="$NEW_AGENT" perl -i -pe \
+            'BEGIN { $n = $ENV{NEW_AGENT}; $n =~ s{/}{-}g; $n =~ s/([\$`])/\\$1/g } s/^AGENT_NAME="YourAgent"/AGENT_NAME="$n"/' "$file"
+    done
 fi
 
 # Copy base knowledge

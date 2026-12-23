@@ -28,23 +28,11 @@ HOOK = Path(__file__).resolve().parents[1] / ".claude" / "hooks" / "post-session
 
 
 def _setup_workspace(tmp_path: Path) -> Path:
-    """Scaffold a workspace and a runner copy with WORKSPACE rewritten.
-
-    The gptme runner uses a template placeholder for WORKSPACE rather than
-    auto-detecting from $0, so tests copy the script and substitute tmp_path.
-    """
+    """Scaffold a workspace with an unedited copy of the runner in it."""
     scripts_dir = tmp_path / "scripts" / "runs" / "autonomous"
     scripts_dir.mkdir(parents=True)
-    source = RUNNER.read_text()
-    rewritten = source.replace(
-        'WORKSPACE="/path/to/your/workspace"',
-        f'WORKSPACE="{tmp_path}"',
-        1,
-    )
-    if rewritten == source:
-        raise AssertionError("failed to rewrite WORKSPACE placeholder in runner")
     runner = scripts_dir / "autonomous-run.sh"
-    runner.write_text(rewritten)
+    runner.write_text(RUNNER.read_text())
     runner.chmod(runner.stat().st_mode | stat.S_IEXEC | stat.S_IXGRP | stat.S_IXOTH)
 
     bin_dir = tmp_path / "bin"
@@ -127,6 +115,17 @@ def test_force_session_bypasses_gate(tmp_path: Path) -> None:
     result = _run(tmp_path, {"FORCE_SESSION": "1"})
     assert result.returncode == 0
     assert "FORCE_SESSION=1" in result.stdout
+    assert marker.exists()
+
+
+def test_finds_gptme_in_local_bin(tmp_path: Path) -> None:
+    """systemd services start without ~/.local/bin, where pipx installs gptme."""
+    marker = _setup_workspace(tmp_path)
+    local_bin = tmp_path / ".local" / "bin"
+    local_bin.mkdir(parents=True)
+    (tmp_path / "bin" / "gptme").rename(local_bin / "gptme")
+    result = _run(tmp_path)
+    assert result.returncode == 0, result.stdout + result.stderr
     assert marker.exists()
 
 
