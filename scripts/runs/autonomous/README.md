@@ -124,10 +124,6 @@ On a host without one, such as a gptme.ai managed instance (no `systemctl`,
 `cron` or `at`), run the launcher in a `tmux` loop instead: see [Hosts without
 an init system](../../../docs/operating-an-agent.md#hosts-without-an-init-system).
 
-<!--template-->
-For the gptme backend, `gptme-agent install` generates service/timer files. It
-still requires the launcher configuration and manual test above.
-<!--/template-->
 **gptme:** from your workspace, run
 
 ```bash
@@ -246,17 +242,12 @@ Keep documentation brief (2-5 minutes max).
 
 ## Monitoring
 
-View logs with systemd (for a `tmux` loop, read its log file and heartbeat
-instead; see [Hosts without an init system](../../../docs/operating-an-agent.md#hosts-without-an-init-system)):
+Use the name of your workspace directory (for a `tmux` loop, read its log file
+and heartbeat instead; see [Hosts without an init system](../../../docs/operating-an-agent.md#hosts-without-an-init-system)):
 ```bash
-# Check timer status
-systemctl --user status agent-autonomous.timer
-
-# View recent logs
-journalctl --user -u agent-autonomous.service --since "1 hour ago"
-
-# Follow live logs
-journalctl --user -u agent-autonomous.service -f
+gptme-agent status my-agent     # is it scheduled, and how did the last run end
+gptme-agent logs my-agent       # recent output
+gptme-agent logs my-agent -f    # follow a run
 ```
 
 ## Customization Tips
