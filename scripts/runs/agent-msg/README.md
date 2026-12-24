@@ -55,9 +55,11 @@ it logs `nothing pending` and exits without starting a model session.
   usage limit) does not count toward the cap either, so messages are not `STUCK` once
   the API is back. The next tries wait 2, 4, 8, 16 and then 30 minutes, also for
   messages that arrive meanwhile. `rm state/agent-msg/failures` retries at once.
-- **Timeouts.** A session that hits `AGENT_MSG_TIMEOUT` counts. If it had several
-  messages, none of them is charged and they are retried one at a time, so a slow
-  message only uses up its own attempts.
+- **Timeouts.** A session that hits `AGENT_MSG_TIMEOUT` counts, unless it had several
+  messages: there is no telling which one was slow.
+- **One at a time.** After a batch times out, or fails three times in a row, messages
+  take turns in sessions of their own until the inbox is empty. A slow or broken
+  message then holds up nobody else.
 - **Budget.** The inbox forces discovery, not the budget. Before launching, the script
   runs the same `gptme-contrib/scripts/quota-gate.sh` check as the scheduled runner,
   for the session's model. A blocked check leaves the messages pending and the attempt

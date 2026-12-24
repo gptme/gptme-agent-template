@@ -114,8 +114,6 @@ fi
 # Read-only here: counters are only written after the prompt is built, so a
 # failing build cannot burn attempts for messages that never reached a session.
 DISPATCH=()
-FEWEST=""
-FEWEST_N=0
 for p in "${PENDING[@]}"; do
     n=0
     [ -f "$STATE_DIR/attempts/$p" ] && n="$(cat "$STATE_DIR/attempts/$p")"
@@ -125,10 +123,6 @@ for p in "${PENDING[@]}"; do
         continue
     fi
     DISPATCH+=("$p")
-    if [ -z "$FEWEST" ] || [ "$n" -lt "$FEWEST_N" ]; then
-        FEWEST="$p"
-        FEWEST_N="$n"
-    fi
 done
 
 if [ "${#DISPATCH[@]}" -eq 0 ]; then
@@ -137,10 +131,18 @@ if [ "${#DISPATCH[@]}" -eq 0 ]; then
     exit 0
 fi
 
-# A batch timed out: one slow message must not use up the time, and the
-# attempts, of the others. Least-tried first, so the rest get their turn.
-if [ -e "$STATE_DIR/one-at-a-time" ]; then
-    DISPATCH=("$FEWEST")
+# A batch timed out or kept failing, maybe because of one message. Take turns by
+# file name, starting after the one tried last (its name is in the file), so
+# that message cannot hold up the others.
+if [ -f "$STATE_DIR/one-at-a-time" ]; then
+    LAST="$(cat "$STATE_DIR/one-at-a-time")"
+    FIRST=""
+    NEXT=""
+    for p in "${DISPATCH[@]}"; do
+        if [ -z "$FIRST" ] || [[ "$p" < "$FIRST" ]]; then FIRST="$p"; fi
+        if [[ "$p" > "$LAST" ]] && { [ -z "$NEXT" ] || [[ "$p" < "$NEXT" ]]; }; then NEXT="$p"; fi
+    done
+    DISPATCH=("${NEXT:-$FIRST}")
 fi
 
 # --- Backoff after failed sessions -----------------------------------------
@@ -256,6 +258,10 @@ for p in "${DISPATCH[@]}"; do
     echo $((n + 1)) >"$STATE_DIR/attempts/$p"
 done
 
+if [ -f "$STATE_DIR/one-at-a-time" ]; then
+    echo "${DISPATCH[0]}" >"$STATE_DIR/one-at-a-time"
+fi
+
 # --- Launch ----------------------------------------------------------------
 LAUNCHED_AT="$(date -u +%s)"
 for p in "${DISPATCH[@]}"; do
@@ -328,6 +334,11 @@ case "$EXIT_CODE" in
         restore_attempts
         echo "$((FAILURES + 1)) $(date -u +%s)" >"$STATE_DIR/failures"
         log "ERROR: session failed (exit: $EXIT_CODE); attempt counters restored, the next tries wait longer"
+        # Three in a row may be an outage, or one message that breaks the session.
+        if [ "$FAILURES" -ge 2 ] && [ "${#DISPATCH[@]}" -gt 1 ]; then
+            : >"$STATE_DIR/one-at-a-time"
+            log "retrying these ${#DISPATCH[@]} messages one at a time"
+        fi
         ;;
 esac
 log "agent-message session finished (exit: $EXIT_CODE)"

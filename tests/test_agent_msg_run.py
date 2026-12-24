@@ -336,6 +336,29 @@ def test_slow_message_does_not_use_up_the_attempts_of_others(tmp_path: Path) -> 
     }
 
 
+@pytest.mark.parametrize("start", ["batch", "one at a time"])
+def test_message_that_breaks_its_session_does_not_starve_others(
+    tmp_path: Path, start: str
+) -> None:
+    """Failures are not counted, so the broken message never becomes STUCK."""
+    broken = MSG
+    others = [f"20261117-12010{i}-000002-erik-Fine.md" for i in range(2)]
+    w = _workspace(tmp_path, [broken, *others])
+    _exe(
+        tmp_path / "claude",
+        f'[[ "$*" != *{broken}* ]] || exit 1\necho "$*" >> "{tmp_path}/fine"\n',
+    )
+    if start == "one at a time":
+        (tmp_path / "state").mkdir()
+        (tmp_path / "state" / "one-at-a-time").touch()
+    for _ in range(6):
+        _run(w)
+        if (tmp_path / "state" / "failures").exists():
+            _wait_is_over(tmp_path)
+    fine = (tmp_path / "fine").read_text()
+    assert all(name in fine for name in others), fine
+
+
 def test_one_at_a_time_ends_when_the_inbox_is_empty(tmp_path: Path) -> None:
     w = _workspace(tmp_path, [])
     marker = tmp_path / "state" / "one-at-a-time"
