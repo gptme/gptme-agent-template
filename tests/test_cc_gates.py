@@ -734,3 +734,33 @@ def test_inherited_stop_status_does_not_hide_the_exit_status(
     )
     assert result.returncode == claude_exit, result.stderr
     assert (tmp_path / "state" / "session-gate.json").exists() is counted
+
+
+def test_noclobber_profile_does_not_block_the_lock(tmp_path: Path) -> None:
+    """`set -C` in ~/.profile would make `echo $$ > "$LOCKFILE"` fail every run."""
+    _setup_workspace(tmp_path)
+    marker = tmp_path / "claude-ran"
+    (tmp_path / "bin" / "claude").write_text(f"#!/bin/bash\ntouch '{marker}'\n")
+    (tmp_path / ".profile").write_text("set -C\n")
+    _lockfile(tmp_path).parent.mkdir(parents=True, exist_ok=True)
+    _lockfile(tmp_path).write_text("")
+    result = _run_result(tmp_path)
+    assert result.returncode == 0, result.stdout + result.stderr
+    assert marker.exists()
+
+
+def test_stop_during_the_push_keeps_a_finished_session_counted(tmp_path: Path) -> None:
+    """A stop after the session finished (shutdown during the push) must not
+    hand the gate 128+N and undo the day's note for a run that completed."""
+    _setup_workspace(tmp_path)
+    contrib = tmp_path / "gptme-contrib" / "scripts" / "runs" / "autonomous"
+    (contrib / "session-gate.py").write_text(FAKE_GATE)
+    ready = tmp_path / "ready"
+    (tmp_path / "bin" / "claude").write_text("#!/bin/bash\nexit 0\n")
+    (tmp_path / "bin" / "git").write_text(
+        f"#!/bin/bash\n[ \"$1\" != push ] || {{ touch '{ready}'; sleep 5; }}\n"
+    )
+    code, output = _stop_run_when(tmp_path, ready, signal.SIGTERM)
+    assert code == -signal.SIGTERM, output
+    state = tmp_path / "state" / "session-gate.json"
+    assert state.exists() and "today" in state.read_text(), output

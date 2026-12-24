@@ -40,7 +40,10 @@ if [ -f ~/.profile ]; then
     set +u
     # shellcheck source=/dev/null
     source ~/.profile || true
-    set -euo pipefail  # also undoes anything the profile changed
+    # Restore the options this script relies on. noclobber (set -C) from a
+    # login profile would make acquire_lock's `echo $$ > "$LOCKFILE"` fail.
+    set -euo pipefail
+    set +C
 fi
 
 # Ensure scripts/ is on PATH after profile sourcing so it survives any profile PATH reset.
@@ -117,13 +120,15 @@ STOP_STATUS=
 # shellcheck disable=SC2317  # Called by trap, not directly
 stop_run() {
     # $1: signal name, $2: signal number
-    log "Stopped by SIG$1 before the session started"
-    # An unfinished rebase would make every later run refuse to start.
-    [ "$PULLING" = 0 ] || git rebase --abort 2>/dev/null || true
     # Die from the signal itself: systemd counts that as a clean stop, but marks
     # the service failed on an ordinary exit with 143. The EXIT trap still runs,
     # with $? = 0, so it takes the status from STOP_STATUS.
     STOP_STATUS=$((128 + $2))
+    # An unfinished rebase would make every later run refuse to start.
+    [ "$PULLING" = 0 ] || git rebase --abort 2>/dev/null || true
+    # Last, and allowed to fail: under set -e a write to a closed pipe (Ctrl-C on
+    # `... | tee`) or a hung-up terminal (EIO) would end the handler here.
+    log "Stopped by SIG$1 before the session started" 2>/dev/null || true
     trap - "$1"
     kill -s "$1" $$
 }
@@ -426,7 +431,9 @@ log "=== $AGENT_NAME autonomous run finished (exit: $EXIT_CODE) ==="
 if [ -n "$SESSION_STOP" ]; then
     # shellcheck disable=SC2086  # "SIGNAME NUMBER"
     set -- $SESSION_STOP
-    STOP_STATUS=$((128 + $2))
+    # The gate judges the session, not the stop: a session that exited 0 or
+    # timed out (124) before a TERM during the push still counts for today.
+    STOP_STATUS=$EXIT_CODE
     trap - "$1"
     kill -s "$1" $$
 fi
