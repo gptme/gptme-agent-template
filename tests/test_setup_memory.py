@@ -245,3 +245,32 @@ def test_default_workspace_is_the_scripts_own(tmp_path: Path) -> None:
     assert result.returncode == 0, result.stderr
     assert not (other / "memory").exists()
     assert _bridge(agent, claude_home).resolve() == (agent / "memory").resolve()
+
+
+@pytest.mark.parametrize("args", [[], ["--check"]])
+def test_host_without_claude_code_needs_no_python(
+    tmp_path: Path, args: list[str]
+) -> None:
+    """No ~/.claude: a no-op, even where python3 is missing."""
+    bindir = tmp_path / "bin"
+    bindir.mkdir()
+    for name in ("bash", "dirname", "mkdir", "cat"):
+        exe = shutil.which(name)
+        assert exe
+        (bindir / name).symlink_to(exe)
+    workspace = tmp_path / "ws"
+    workspace.mkdir()
+    result = subprocess.run(
+        ["bash", str(SCRIPT), *args],
+        capture_output=True,
+        text=True,
+        env={
+            "PATH": str(bindir),
+            "HOME": str(tmp_path),
+            "WORKSPACE": str(workspace),
+        },
+        timeout=60,
+        check=False,
+    )
+    assert result.returncode == 0, result.stderr
+    assert "pure-gptme host" in result.stdout

@@ -88,8 +88,9 @@ try_install() {
 }
 
 if $INSTALL_MODE; then
-    # Tools installed below land here; later steps in this run need them.
-    PATH="$PATH:$HOME/.local/bin"
+    # Tools installed below land here; later steps in this run need them. pip's own
+    # user directory differs on macOS (~/Library/Python/3.X/bin).
+    PATH="$PATH:$HOME/.local/bin:$(python3 -m site --user-base 2> /dev/null || true)/bin"
 fi
 
 echo -e "${BLUE}Detected OS:${NC} $OS"

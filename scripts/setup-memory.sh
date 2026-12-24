@@ -74,8 +74,6 @@ case "${1:-}" in
     *) echo "setup-memory: unknown argument '$1' (try --help)" >&2; exit 2 ;;
 esac
 
-BRIDGE="$CLAUDE_HOME/projects/$(mangle_path "$WORKSPACE")/memory"
-
 # Ensure the in-repo target exists with a committed stub so the bridge always has
 # a real target to point at (a fresh fork must not depend on CC having run first).
 ensure_repo_memory() {
@@ -121,11 +119,22 @@ bridge_first_target_in_workspace() {
     path_in_workspace "$t"
 }
 
-if [ "$CHECK_ONLY" -eq 1 ]; then
-    if [ ! -d "$CLAUDE_HOME" ]; then
+# Pure-gptme host: no Claude Code, so no bridge to build. Memory still lives in the
+# repo; this is a no-op, never an error (an unconditional mkdir would litter a
+# non-CC host with a junk ~/.claude tree).
+if [ ! -d "$CLAUDE_HOME" ]; then
+    if [ "$CHECK_ONLY" -eq 1 ]; then
         echo "setup-memory: no $CLAUDE_HOME (pure-gptme host) — bridge not required"
-        exit 0
+    else
+        ensure_repo_memory
+        echo "setup-memory: no $CLAUDE_HOME (pure-gptme host) — memory lives in $REPO_MEMORY, no bridge needed"
     fi
+    exit 0
+fi
+
+BRIDGE="$CLAUDE_HOME/projects/$(mangle_path "$WORKSPACE")/memory"
+
+if [ "$CHECK_ONLY" -eq 1 ]; then
     if bridge_is_correct; then
         echo "setup-memory: bridge OK ($BRIDGE -> $REPO_MEMORY)"
         exit 0
@@ -135,14 +144,6 @@ if [ "$CHECK_ONLY" -eq 1 ]; then
 fi
 
 ensure_repo_memory
-
-# Pure-gptme host: no Claude Code, so no bridge to build. Memory still lives in the
-# repo; this is a no-op, never an error (an unconditional mkdir would litter a
-# non-CC host with a junk ~/.claude tree).
-if [ ! -d "$CLAUDE_HOME" ]; then
-    echo "setup-memory: no $CLAUDE_HOME (pure-gptme host) — memory lives in $REPO_MEMORY, no bridge needed"
-    exit 0
-fi
 
 if bridge_is_correct; then
     echo "setup-memory: bridge already correct ($BRIDGE -> $REPO_MEMORY)"
