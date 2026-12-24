@@ -204,10 +204,12 @@ function copy_file() {
         # (e.g. CLI tool references like "gptme-agent create" that should not be renamed)
         perl -i -pe 'BEGIN{undef $/;} s/<!--template-->.*?<!--\/template-->\n?//gs' "$file"
         # Replace template strings in remaining content
+        # Keep the gptme-agent command ("gptme-agent install") and the names of the
+        # units it installs ("gptme-agent-$..."): those are not the agent's name.
         # Names go through the environment, not the perl source: spliced in,
         # "/" ended the s/// early and "@x"/"$x" interpolated as variables.
         NAME_TEMPLATE="$NAME_TEMPLATE" NEW_AGENT="$NEW_AGENT" \
-            perl -i -pe 's/\Q$ENV{NAME_TEMPLATE}\E-template/$ENV{NEW_AGENT}/g; s/\Q$ENV{NAME_TEMPLATE}\E/$ENV{NEW_AGENT}/g' "$file"
+            perl -i -pe 's/\Q$ENV{NAME_TEMPLATE}\E-template/$ENV{NEW_AGENT}/g; s/\Q$ENV{NAME_TEMPLATE}\E(?!-\$| (?:create|install|uninstall|start|stop|restart|run|status|logs|list|scan|doctor)\b)/$ENV{NEW_AGENT}/g' "$file"
         # Collapse 3+ consecutive blank lines to 2 (cleanup after template stripping)
         perl -i -pe 'BEGIN{undef $/;} s/\n{4,}/\n\n\n/gs' "$file"
     done
@@ -283,6 +285,14 @@ if [ "$WITH_AUTONOMOUS" = false ]; then
     } > "${TARGET_DIR}/scripts/runs/autonomous/README.md"
     # Strip autonomous sections from README
     perl -i -0pe 's/<!--autonomous-->.*?<!--\/autonomous-->\n?//gs' "${TARGET_DIR}/README.md"
+else
+    # Fill in the launchers' agent name, so they work without editing. It lands
+    # in a double-quoted bash string ($ and ` need escaping) and in lock file
+    # names (no slash).
+    find "${TARGET_DIR}/scripts/runs" -type f -name "*.sh" -print0 | while IFS= read -r -d '' file; do
+        NEW_AGENT="$NEW_AGENT" perl -i -pe \
+            'BEGIN { $n = $ENV{NEW_AGENT}; $n =~ s{/}{-}g; $n =~ s/([\$`])/\\$1/g } s/^AGENT_NAME="YourAgent"/AGENT_NAME="$n"/' "$file"
+    done
 fi
 
 # Copy base knowledge

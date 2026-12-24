@@ -101,6 +101,20 @@ def test_relative_target_wires_memory_bridge(tmp_path: Path) -> None:
     assert bridge.resolve() == (target / "memory").resolve()
 
 
+def test_gptme_agent_command_keeps_its_name(tmp_path: Path) -> None:
+    """The agent's name replaces "gptme-agent", but not where that is the CLI or
+    the systemd unit it installs: "Rover install" is no command."""
+    env = _fork_env(tmp_path)
+    result = _fork(tmp_path, env, "./rover", "Rover")
+    assert result.returncode == 0, result.stdout + result.stderr
+    target = tmp_path / "work" / "rover"
+    readme = (target / "scripts/runs/autonomous/README.md").read_text()
+    assert "\ngptme-agent install " in readme
+    assert 'unit="gptme-agent-$(basename "$(pwd -P)").service"' in readme
+    assert "Rover" not in readme
+    assert (target / "ABOUT.md").read_text().startswith("# About Rover\n")
+
+
 def test_agent_name_with_perl_metacharacters_is_literal(tmp_path: Path) -> None:
     """The agent name was spliced into a perl s/// replacement: "/" aborted the
     fork and "@x" interpolated as an empty array, truncating the name."""
@@ -108,7 +122,22 @@ def test_agent_name_with_perl_metacharacters_is_literal(tmp_path: Path) -> None:
     name = "R2@D2/x$y"
     result = _fork(tmp_path, env, str(tmp_path / "work" / "droid"), name)
     assert result.returncode == 0, result.stdout + result.stderr
-    toml = (tmp_path / "work" / "droid" / "gptme.toml").read_text()
+    droid = tmp_path / "work" / "droid"
+    # The launchers get the name too, as a literal bash string without the slash
+    # (it is part of their lock file names).
+    launchers = sorted((droid / "scripts" / "runs").rglob("*.sh"))
+    assert len(launchers) == 3, launchers
+    for launcher in launchers:
+        line = re.search(r"^AGENT_NAME=.*$", launcher.read_text(), re.MULTILINE)
+        assert line, launcher
+        shown = subprocess.run(
+            ["bash", "-c", f'{line[0]}\nprintf %s "$AGENT_NAME"'],
+            capture_output=True,
+            text=True,
+            check=True,
+        ).stdout
+        assert shown == "R2@D2-x$y", launcher
+    toml = (droid / "gptme.toml").read_text()
     assert f'"{name}"' in toml, toml[:400]
     try:
         import tomllib

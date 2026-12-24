@@ -7,8 +7,8 @@
 # SETUP REQUIRED:
 # 1. Install Claude Code: npm install -g @anthropic-ai/claude-code
 # 2. Authenticate: claude /login (requires browser for OAuth)
-# 3. Customize AGENT_NAME and WORKSPACE below
-# 4. Set up systemd timer (see dotfiles/.config/systemd/user/)
+# 3. Check AGENT_NAME (filled in by scripts/fork.sh) and MODEL below
+# 4. Run it on a schedule: see README.md in this directory
 #
 # Usage:
 #   ./scripts/runs/autonomous/autonomous-run-cc.sh
@@ -39,8 +39,10 @@ if [ -f ~/.profile ]; then
     source ~/.profile 2>/dev/null || true
 fi
 
-# Ensure scripts/ is on PATH after profile sourcing so it survives any profile PATH reset
-export PATH="$WORKSPACE/scripts:$PATH"
+# Ensure scripts/ is on PATH after profile sourcing so it survives any profile PATH reset.
+# ~/.local/bin holds gptme (pipx) and claude; a systemd service starts without it,
+# and not every distribution adds it in ~/.profile.
+export PATH="$WORKSPACE/scripts:$PATH:$HOME/.local/bin"
 
 # Pin the session store to this workspace so the post-session Stop hook and any
 # bare `gptme-sessions` CLI call resolve to the same place (state/sessions),
@@ -113,6 +115,28 @@ log "=== $AGENT_NAME autonomous run starting (backend: claude-code, model: $MODE
 # checkout still runs (Tier 0 — the runner always functions, gates only tighten it).
 # Set FORCE_SESSION=1 to bypass both (manual/debug runs).
 CONTRIB_DIR="$WORKSPACE/gptme-contrib/scripts"
+
+# The session gate notes a run as done before the session starts. If anything
+# fails after that (unfinished merge, system prompt, expired login), put the old
+# note back on exit: otherwise the next scheduled runs skip with exit 0, for up
+# to a day, and look healthy.
+GATE_STATE="${SESSION_GATE_STATE_FILE:-state/session-gate.json}"
+[[ "$GATE_STATE" = /* ]] || GATE_STATE="$WORKSPACE/$GATE_STATE"
+GATE_STATE_BEFORE="$(cat "$GATE_STATE" 2>/dev/null || true)"
+GATE_COUNTED=0
+# shellcheck disable=SC2317  # Called by trap, not directly
+uncount_failed_run() {
+    # $1: exit status of this script. A session that ran into the timeout (124) counts.
+    [ "$GATE_COUNTED" = 1 ] && [ "$1" -ne 0 ] && [ "$1" -ne 124 ] || return 0
+    log "The next scheduled run tries again"
+    [ -f "$GATE_STATE" ] || return 0
+    if [ -n "$GATE_STATE_BEFORE" ]; then
+        printf '%s\n' "$GATE_STATE_BEFORE" > "$GATE_STATE"
+    else
+        rm -f "$GATE_STATE"
+    fi
+}
+trap 'uncount_failed_run $?; release_lock' EXIT
 if [ "${FORCE_SESSION:-0}" != "1" ]; then
     # Quota gate: skip when the Claude subscription quota is near-exhausted, so
     # scheduled runs don't burn the last of a weekly budget on low-value work.
@@ -142,7 +166,7 @@ if [ "${FORCE_SESSION:-0}" != "1" ]; then
         case "$GATE_RC" in
             0) log "Session gate: no trigger — exiting cleanly"; exit 0 ;;
             2) log "Session gate errored (rc=2) — failing open, running anyway" ;;
-            *) ;;  # rc=1: a trigger fired, proceed
+            *) GATE_COUNTED=1 ;;  # rc=1: a trigger fired, proceed
         esac
     else
         log "session-gate.py not found — skipping session gate"
@@ -182,7 +206,8 @@ fi
 
 # --- Build system prompt ---
 SYSPROMPT_FILE=$(mktemp "/tmp/${AGENT_NAME,,}-sysprompt-XXXXXX")
-trap 'release_lock; rm -f "$SYSPROMPT_FILE"' EXIT INT TERM HUP
+trap 'uncount_failed_run $?; release_lock; rm -f "$SYSPROMPT_FILE"' EXIT
+trap 'release_lock; rm -f "$SYSPROMPT_FILE"' INT TERM HUP
 
 log "Building system prompt from gptme.toml..."
 "$WORKSPACE/scripts/build-system-prompt.sh" > "$SYSPROMPT_FILE"
@@ -305,7 +330,9 @@ fi
 
 # Reserve a unique journal even when identity linking is disabled. Keep an
 # explicitly supplied path, and never truncate an existing entry.
+JOURNAL_RESERVED=0
 if [ -z "${AGENT_JOURNAL_PATH:-}" ]; then
+    JOURNAL_RESERVED=1
     JOURNAL_DIR="$WORKSPACE/journal/$(date -u +%Y-%m-%d)"
     mkdir -p "$JOURNAL_DIR"
     AGENT_JOURNAL_PATH="$(mktemp "$JOURNAL_DIR/autonomous-session-XXXXXXXX.md")"
@@ -345,6 +372,12 @@ timeout "$SCRIPT_TIMEOUT" bash -c 'exec 8>&- "$@"' _ claude -p \
 
 if [ $EXIT_CODE -eq 124 ]; then
     log "Session timed out after ${SCRIPT_TIMEOUT}s"
+elif [ $EXIT_CODE -ne 0 ]; then
+    log "ERROR: session failed (exit $EXIT_CODE)"
+    # Do not leave the journal reserved above behind when nothing was written to it.
+    if [ "$JOURNAL_RESERVED" = 1 ] && [ ! -s "$AGENT_JOURNAL_PATH" ]; then
+        rm -f "$AGENT_JOURNAL_PATH"
+    fi
 fi
 
 # Safety net: push any uncommitted work

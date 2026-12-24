@@ -2,12 +2,10 @@
 # Autonomous operation runner template for gptme agents
 # This script runs gptme in autonomous mode with conversation history and safety guidelines
 #
-# CUSTOMIZATION REQUIRED:
-# 1. Update AGENT_NAME with your agent's name
-# 2. Update WORKSPACE with your workspace path
-# 3. Update REPO_OWNER/REPO_NAME if using GitHub integration
-# 4. Customize the prompt template in the "Create autonomous operation prompt" section
-# 5. Adjust SCRIPT_TIMEOUT based on your scheduling needs
+# CUSTOMIZATION (AGENT_NAME is filled in by scripts/fork.sh; WORKSPACE is detected):
+# 1. Update REPO_OWNER/REPO_NAME if using GitHub integration
+# 2. Customize the prompt template in the "Create autonomous operation prompt" section
+# 3. Adjust SCRIPT_TIMEOUT based on your scheduling needs
 #
 # CONCURRENT EXECUTION:
 # This script does NOT support concurrent execution.
@@ -17,14 +15,18 @@
 set -e  # Exit on error
 
 # === CONFIGURATION (CUSTOMIZE THESE) ===
-AGENT_NAME="YourAgent"  # Replace with your agent's name
-WORKSPACE="/path/to/your/workspace"  # Replace with your workspace path
+AGENT_NAME="YourAgent"
+WORKSPACE="$(cd "$(dirname "$0")/../../.." && pwd)"
 # shellcheck disable=SC2034  # These are template placeholders for users to customize
 REPO_OWNER="your-github-username"  # Replace with your GitHub username
 # shellcheck disable=SC2034  # These are template placeholders for users to customize
 REPO_NAME="your-agent-workspace"  # Replace with your workspace repo name
 SCRIPT_TIMEOUT=3000  # 50 minutes in seconds (allows hourly scheduling with buffer)
 # ========================================
+
+# A systemd service does not read ~/.profile, so its PATH lacks the directory
+# where pipx and uv put gptme.
+export PATH="$PATH:$HOME/.local/bin"
 
 # Function to log with timestamp
 log() {
@@ -106,6 +108,28 @@ fi
 # Bypass: FORCE_SESSION=1, or a TTY stdin (direct manual run). Scheduled
 # systemd/cron invocations have no TTY and still go through the gate.
 CONTRIB_DIR="$WORKSPACE/gptme-contrib/scripts"
+
+# The session gate notes a run as done before the session starts. If anything
+# fails after that (unfinished merge, system prompt, expired login), put the old
+# note back on exit: otherwise the next scheduled runs skip with exit 0, for up
+# to a day, and look healthy.
+GATE_STATE="${SESSION_GATE_STATE_FILE:-state/session-gate.json}"
+[[ "$GATE_STATE" = /* ]] || GATE_STATE="$WORKSPACE/$GATE_STATE"
+GATE_STATE_BEFORE="$(cat "$GATE_STATE" 2>/dev/null || true)"
+GATE_COUNTED=0
+# shellcheck disable=SC2317  # Called by trap, not directly
+uncount_failed_run() {
+    # $1: exit status of this script. A session that ran into the timeout (124) counts.
+    [ "$GATE_COUNTED" = 1 ] && [ "$1" -ne 0 ] && [ "$1" -ne 124 ] || return 0
+    log "The next scheduled run tries again"
+    [ -f "$GATE_STATE" ] || return 0
+    if [ -n "$GATE_STATE_BEFORE" ]; then
+        printf '%s\n' "$GATE_STATE_BEFORE" > "$GATE_STATE"
+    else
+        rm -f "$GATE_STATE"
+    fi
+}
+trap 'uncount_failed_run $?; cleanup' EXIT
 if [ "${FORCE_SESSION:-0}" = "1" ]; then
     log "FORCE_SESSION=1 — skipping session gate"
 elif [ -t 0 ]; then
@@ -118,7 +142,7 @@ else
         case "$GATE_RC" in
             0) log "Session gate: no trigger — exiting cleanly"; exit 0 ;;
             2) log "Session gate errored (rc=2) — failing open, running anyway" ;;
-            *) ;;  # rc=1: a trigger fired, proceed
+            *) GATE_COUNTED=1 ;;  # rc=1: a trigger fired, proceed
         esac
     else
         log "session-gate.py not found — skipping session gate"

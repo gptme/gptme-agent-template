@@ -267,17 +267,16 @@ This requires a host with an init system. On hosts without one (e.g. a gptme.ai
 managed instance, which has no `systemctl`, `cron` or `at`), use a `tmux` loop
 instead: see [Hosts without an init system](./docs/operating-an-agent.md#hosts-without-an-init-system).
 
-**Configure before installing or running services.** Creating a workspace customizes
-its identity files, but leaves the launchers' configuration placeholders intact.
+**Review before installing or running services.** Creating a workspace fills in the
+launchers' agent name, and they detect the workspace path themselves. In a workspace
+created before 2026-12-24, set `AGENT_NAME` (and `WORKSPACE` in `autonomous-run.sh`) by hand.
 <!--template-->`gptme-agent doctor` checks that the launcher exists and is executable; a passing
-report does not mean its paths or model are configured.<!--/template-->
+report does not mean its model is configured.<!--/template-->
 
-- **gptme**: edit `scripts/runs/autonomous/autonomous-run.sh`, setting
-  `AGENT_NAME` and `WORKSPACE` to your agent name and absolute workspace path.
-  Review the prompt, timeout and optional GitHub settings. The default
-  `/path/to/your/workspace` exits at `cd` without starting a model.
-- **Claude Code**: edit `scripts/runs/autonomous/autonomous-run-cc.sh`, setting
-  `AGENT_NAME` and `MODEL`; its workspace path is detected automatically.
+- **gptme**: in `scripts/runs/autonomous/autonomous-run.sh`, review the prompt,
+  timeout and optional GitHub settings.
+- **Claude Code**: in `scripts/runs/autonomous/autonomous-run-cc.sh`, review the
+  prompt and `MODEL`.
   <!--template-->`gptme-agent install` schedules the **gptme** launcher, not this alternative.<!--/template-->
   Use the backend-specific scheduling instructions in
   [`scripts/runs/autonomous/README.md`](./scripts/runs/autonomous/README.md) for Claude Code.

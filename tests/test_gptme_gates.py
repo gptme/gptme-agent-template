@@ -28,23 +28,11 @@ HOOK = Path(__file__).resolve().parents[1] / ".claude" / "hooks" / "post-session
 
 
 def _setup_workspace(tmp_path: Path) -> Path:
-    """Scaffold a workspace and a runner copy with WORKSPACE rewritten.
-
-    The gptme runner uses a template placeholder for WORKSPACE rather than
-    auto-detecting from $0, so tests copy the script and substitute tmp_path.
-    """
+    """Scaffold a workspace with an unedited copy of the runner in it."""
     scripts_dir = tmp_path / "scripts" / "runs" / "autonomous"
     scripts_dir.mkdir(parents=True)
-    source = RUNNER.read_text()
-    rewritten = source.replace(
-        'WORKSPACE="/path/to/your/workspace"',
-        f'WORKSPACE="{tmp_path}"',
-        1,
-    )
-    if rewritten == source:
-        raise AssertionError("failed to rewrite WORKSPACE placeholder in runner")
     runner = scripts_dir / "autonomous-run.sh"
-    runner.write_text(rewritten)
+    runner.write_text(RUNNER.read_text())
     runner.chmod(runner.stat().st_mode | stat.S_IEXEC | stat.S_IXGRP | stat.S_IXOTH)
 
     bin_dir = tmp_path / "bin"
@@ -127,6 +115,17 @@ def test_force_session_bypasses_gate(tmp_path: Path) -> None:
     result = _run(tmp_path, {"FORCE_SESSION": "1"})
     assert result.returncode == 0
     assert "FORCE_SESSION=1" in result.stdout
+    assert marker.exists()
+
+
+def test_finds_gptme_in_local_bin(tmp_path: Path) -> None:
+    """systemd services start without ~/.local/bin, where pipx installs gptme."""
+    marker = _setup_workspace(tmp_path)
+    local_bin = tmp_path / ".local" / "bin"
+    local_bin.mkdir(parents=True)
+    (tmp_path / "bin" / "gptme").rename(local_bin / "gptme")
+    result = _run(tmp_path)
+    assert result.returncode == 0, result.stdout + result.stderr
     assert marker.exists()
 
 
@@ -463,3 +462,49 @@ def test_existing_git_operation_stops_before_agent(
     assert (tmp_path / ".git" / op_path).exists(), "operation was aborted"
     assert git("show", ":state.md").stdout == "resolved\n"
     assert not marker.exists(), "agent started during an unfinished git operation"
+
+
+FAKE_GATE = """
+import json, os, sys
+from pathlib import Path
+state = Path(os.environ["HOME"], "state", "session-gate.json")
+if state.exists() and "today" in state.read_text():
+    sys.exit(0)
+state.parent.mkdir(exist_ok=True)
+state.write_text(json.dumps({"last_allowed_at": "today"}))
+sys.exit(1)
+"""
+
+
+@pytest.mark.parametrize("before", [None, '{"last_allowed_at": "yesterday"}'])
+def test_failed_run_is_tried_again(tmp_path: Path, before: str | None) -> None:
+    """A failed session must not count as the gate's run: the next scheduled
+    run would skip with exit 0, and the owner would see a healthy service."""
+    _setup_workspace(tmp_path)
+    contrib = tmp_path / "gptme-contrib" / "scripts" / "runs" / "autonomous"
+    (contrib / "session-gate.py").write_text(FAKE_GATE)
+    state = tmp_path / "state" / "session-gate.json"
+    if before:
+        state.parent.mkdir()
+        state.write_text(before)
+    agent = tmp_path / "bin" / "gptme"
+    works = agent.read_text()
+    agent.write_text("#!/bin/bash\nexit 1\n")
+    assert _run(tmp_path).returncode == 1
+    assert _run(tmp_path).returncode == 1, "the run after a failure was skipped"
+    agent.write_text(works)
+    assert _run(tmp_path).returncode == 0
+    assert "today" in state.read_text()
+
+
+def test_failure_before_the_session_is_tried_again(tmp_path: Path) -> None:
+    """The gate has already noted the run when an unfinished merge stops it."""
+    marker = _setup_workspace(tmp_path)
+    contrib = tmp_path / "gptme-contrib" / "scripts" / "runs" / "autonomous"
+    (contrib / "session-gate.py").write_text(FAKE_GATE)
+    (tmp_path / "bin" / "git").write_text(
+        '#!/bin/bash\n[[ "$*" != *MERGE_HEAD ]] || echo "$0"\n'
+    )
+    assert _run(tmp_path).returncode == 1
+    assert _run(tmp_path).returncode == 1, "the run after a failure was skipped"
+    assert not marker.exists()
