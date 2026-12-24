@@ -64,6 +64,34 @@ detect_os() {
 
 OS=$(detect_os)
 
+# Debian, Fedora, Arch and Homebrew block `pip install --user` (PEP 668).
+case $OS in
+    macos) PIPX_HINT="brew install pipx" ;;
+    debian) PIPX_HINT="sudo apt install pipx" ;;
+    fedora) PIPX_HINT="sudo dnf install pipx" ;;
+    arch) PIPX_HINT="sudo pacman -S python-pipx" ;;
+    *) PIPX_HINT="python3 -m pip install --user pipx" ;;
+esac
+
+# try_install CMD HINT COMMAND...: run an install step. A step that fails, or that
+# leaves no CMD behind, is reported and the run goes on to the next one.
+try_install() {
+    local cmd=$1 hint=$2
+    shift 2
+    echo -e "${YELLOW}Installing $cmd...${NC}"
+    if "$@" && command -v "$cmd" &> /dev/null; then
+        return 0
+    fi
+    echo -e "${RED}✗${NC} could not install $cmd"
+    echo -e "  ${YELLOW}→ $hint${NC}"
+    return 1
+}
+
+if $INSTALL_MODE; then
+    # Tools installed below land here; later steps in this run need them.
+    PATH="$PATH:$HOME/.local/bin"
+fi
+
 echo -e "${BLUE}Detected OS:${NC} $OS"
 echo ""
 echo -e "${BLUE}Required Dependencies:${NC}"
@@ -84,27 +112,27 @@ if check_cmd "python3" "python3" "Install Python 3.11.5+"; then
 fi
 
 # Python package managers
-if ! check_cmd "pipx" "pipx" "python3 -m pip install --user pipx"; then
-    if $INSTALL_MODE; then
-        echo -e "${YELLOW}Installing pipx...${NC}"
-        python3 -m pip install --user pipx
-        python3 -m pipx ensurepath
+if ! check_cmd "pipx" "pipx" "$PIPX_HINT"; then
+    if $INSTALL_MODE && try_install pipx "$PIPX_HINT" python3 -m pip install --user pipx; then
+        pipx ensurepath || true
     fi
 fi
 
-if ! check_cmd "uv" "uv" "curl -LsSf https://astral.sh/uv/install.sh | sh"; then
+UV_HINT="curl -LsSf https://astral.sh/uv/install.sh | sh"
+if ! check_cmd "uv" "uv" "$UV_HINT"; then
     if $INSTALL_MODE; then
-        echo -e "${YELLOW}Installing uv...${NC}"
-        curl -LsSf https://astral.sh/uv/install.sh | sh
+        try_install uv "$UV_HINT" sh -c "$UV_HINT" || true
     fi
 fi
 
 # gptme
-if ! check_cmd "gptme" "gptme" "pipx install 'gptme[server,browser,telemetry]'"; then
+GPTME_HINT="pipx install 'gptme[server,browser,telemetry]'"
+if ! check_cmd "gptme" "gptme" "$GPTME_HINT"; then
     if $INSTALL_MODE; then
-        echo -e "${YELLOW}Installing gptme...${NC}"
-        # shellcheck disable=SC2102  # brackets are pip extras, not a range
-        pipx install gptme[server,browser,telemetry]
+        # Without pipx (see above), uv installs the same package.
+        installer=(pipx install)
+        command -v pipx &> /dev/null || installer=(uv tool install)
+        try_install gptme "$GPTME_HINT" "${installer[@]}" 'gptme[server,browser,telemetry]' || true
     fi
 fi
 
@@ -116,8 +144,7 @@ if ! check_cmd "gptme-sessions" "gptme-sessions" "uv tool install ./gptme-contri
     if $INSTALL_MODE && command -v uv &> /dev/null; then
         SESSIONS_PKG="$(dirname "$0")/../gptme-contrib/packages/gptme-sessions"
         if [[ -d "$SESSIONS_PKG" ]]; then
-            echo -e "${YELLOW}Installing gptme-sessions from vendored contrib package...${NC}"
-            uv tool install "$SESSIONS_PKG"
+            try_install gptme-sessions "uv tool install $SESSIONS_PKG" uv tool install "$SESSIONS_PKG" || true
         else
             echo -e "${YELLOW}  → gptme-contrib submodule not checked out yet; install after forking${NC}"
         fi
@@ -175,8 +202,7 @@ else
     echo -e "  ${YELLOW}→ uv tool install prek${NC}"
     MISSING+=("prek/pre-commit")
     if $INSTALL_MODE; then
-        echo -e "${YELLOW}Installing prek (fast pre-commit runner)...${NC}"
-        uv tool install prek
+        try_install prek "uv tool install prek" uv tool install prek || true
     fi
 fi
 
@@ -218,8 +244,9 @@ echo -e "${BLUE}Memory bridge:${NC}"
 echo ""
 MEM_SETUP="$SCRIPT_DIR/setup-memory.sh"
 if [[ -f "$MEM_SETUP" ]]; then
-    # Never let a bridge hiccup abort the dependency check.
-    "$MEM_SETUP" || true
+    # Never let a bridge hiccup abort the dependency check. WORKSPACE is this
+    # checkout, whatever directory or environment the script was started from.
+    WORKSPACE="$SCRIPT_DIR/.." "$MEM_SETUP" || true
 else
     echo -e "${YELLOW}→${NC} scripts/setup-memory.sh not found — skipping memory bridge"
 fi
