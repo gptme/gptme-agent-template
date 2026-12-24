@@ -6,7 +6,6 @@ match:
     - "no existing copy found"
     - "not in the list output"
     - "head truncated the listing"
-  session_categories: [code, infrastructure, cleanup, cross-repo]
 description: "Don't conclude a file, symbol, or config is absent from head- or limit-truncated search output — confirm absence by grepping for the specific target name, not by eyeballing a truncated list"
 status: active
 ---

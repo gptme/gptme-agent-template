@@ -6,7 +6,6 @@ match:
     - "multi-line inline python drift"
     - "2>/dev/null python"
     - "inline python syntax"
-  session_categories: [code, infrastructure]
 description: "Inline python3 -c or heredoc Python in a shell script is piped to 2>/dev/null || true, so a SyntaxError fails silently and an expected field/file/commit never gets written"
 status: active
 ---

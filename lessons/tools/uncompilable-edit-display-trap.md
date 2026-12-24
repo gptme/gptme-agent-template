@@ -7,7 +7,6 @@ match:
     - "no webkit2gtk"
     - "rely on CI for the build"
     - "editing rust I can't compile"
-  session_categories: [cross-repo, code]
 description: "Editing compiled-language code (e.g. Rust) that can't be built locally, and claiming type-correctness by inspection — then a formatting/trait construct like {e} Display fails to compile"
 status: active
 ---

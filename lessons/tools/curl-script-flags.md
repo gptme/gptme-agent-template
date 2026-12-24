@@ -1,6 +1,5 @@
 ---
 match:
-  session_categories: [code, infrastructure, monitoring]
   keywords:
     - "curl in script"
     - "curl -s http"

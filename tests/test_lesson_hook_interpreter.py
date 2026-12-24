@@ -69,3 +69,15 @@ def test_lesson_hooks_fall_back_to_path_python_without_venv(tmp_path, event):
         },
     )
     assert result.stdout.strip() == f"path {workspace}/.claude/hooks/match-lessons.py"
+
+
+def test_bundled_lessons_do_not_need_a_session_category():
+    # Nothing in the template sets a session category, and without one the
+    # Claude Code hook skips every lesson that declares session_categories.
+    gated = [
+        path.name
+        for path in (ROOT / "lessons").rglob("*.md")
+        if path.name != "README.md"
+        and "session_categories:" in path.read_text().split("\n---", 1)[0]
+    ]
+    assert not gated

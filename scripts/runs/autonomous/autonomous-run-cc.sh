@@ -33,10 +33,17 @@ while [[ $# -gt 0 ]]; do
 done
 
 # Load environment (nvm, pyenv, etc.)
-# Use || true because version managers may return non-zero in non-interactive shells
+# Use || true because version managers may return non-zero in non-interactive shells.
+# That does not cover unset variables: under `set -u` they end the script at once,
+# and a profile written for a login shell may well use them.
 if [ -f ~/.profile ]; then
+    set +u
     # shellcheck source=/dev/null
-    source ~/.profile 2>/dev/null || true
+    source ~/.profile || true
+    # Restore the options this script relies on. noclobber (set -C) from a
+    # login profile would make acquire_lock's `echo $$ > "$LOCKFILE"` fail.
+    set -euo pipefail
+    set +C
 fi
 
 # Ensure scripts/ is on PATH after profile sourcing so it survives any profile PATH reset.
@@ -52,8 +59,10 @@ export GPTME_SESSIONS_DIR="$WORKSPACE/state/sessions"
 
 cd "$WORKSPACE"
 
+# Allowed to fail: under set -e a write to a closed pipe or a hung-up terminal
+# would otherwise end the script, skipping the push after the session.
 log() {
-    echo "[$(date +'%Y-%m-%d %H:%M:%S')] $*"
+    echo "[$(date +'%Y-%m-%d %H:%M:%S')] $*" 2>/dev/null || true
 }
 
 # --- Lock management ---
@@ -104,7 +113,35 @@ release_lock() {
     fi
 }
 
-trap release_lock EXIT INT TERM HUP
+# End the run on a stop (systemctl stop, shutdown, Ctrl-C). The steps before the
+# session tolerate failures, so without an exit here an interrupted gate or pull
+# counts as a failed one and the script goes on to start a session.
+PULLING=0
+# Not inherited: the EXIT traps read it in place of the real exit status.
+STOP_STATUS=
+# shellcheck disable=SC2317  # Called by trap, not directly
+stop_run() {
+    # $1: signal name, $2: signal number
+    # Die from the signal itself: systemd counts that as a clean stop, but marks
+    # the service failed on an ordinary exit with 143. The EXIT trap still runs,
+    # with $? = 0, so it takes the status from STOP_STATUS.
+    STOP_STATUS=$((128 + $2))
+    # An unfinished rebase would make every later run refuse to start.
+    [ "$PULLING" = 0 ] || git rebase --abort 2>/dev/null || true
+    log "Stopped by SIG$1 before the session started"
+    trap - "$1"
+    kill -s "$1" $$
+}
+
+trap release_lock EXIT
+trap 'stop_run HUP 1' HUP
+trap 'stop_run INT 2' INT
+trap 'stop_run TERM 15' TERM
+# Ctrl-C on `... | tee` kills `tee` too, and the next write (ours, or bash's own
+# "Terminated" notice) hits the closed pipe: catch SIGPIPE so that it fails
+# instead of killing the script. A caught signal, unlike an ignored one, is reset
+# in the session.
+trap ':' PIPE
 acquire_lock
 
 log "=== $AGENT_NAME autonomous run starting (backend: claude-code, model: $MODEL) ==="
@@ -136,7 +173,7 @@ uncount_failed_run() {
         rm -f "$GATE_STATE"
     fi
 }
-trap 'uncount_failed_run $?; release_lock' EXIT
+trap 'uncount_failed_run "${STOP_STATUS:-$?}"; release_lock' EXIT
 if [ "${FORCE_SESSION:-0}" != "1" ]; then
     # Quota gate: skip when the Claude subscription quota is near-exhausted, so
     # scheduled runs don't burn the last of a weekly budget on low-value work.
@@ -162,11 +199,12 @@ if [ "${FORCE_SESSION:-0}" != "1" ]; then
     SESSION_GATE_SCRIPT="$CONTRIB_DIR/runs/autonomous/session-gate.py"
     if [ -f "$SESSION_GATE_SCRIPT" ]; then
         GATE_RC=0
+        GATE_COUNTED=1  # before the gate runs, so a stop right after it is undone too
         python3 "$SESSION_GATE_SCRIPT" --workspace "$WORKSPACE" || GATE_RC=$?
         case "$GATE_RC" in
             0) log "Session gate: no trigger — exiting cleanly"; exit 0 ;;
             2) log "Session gate errored (rc=2) — failing open, running anyway" ;;
-            *) GATE_COUNTED=1 ;;  # rc=1: a trigger fired, proceed
+            *) ;;  # rc=1: a trigger fired, proceed
         esac
     else
         log "session-gate.py not found — skipping session gate"
@@ -174,21 +212,23 @@ if [ "${FORCE_SESSION:-0}" != "1" ]; then
 fi
 
 # --- Git pull ---
-# A merge or rebase someone else started (maybe with a staged resolution) is
-# left untouched: pulling would fail and the abort below would discard it.
+# A merge, rebase, cherry-pick or revert someone else started (maybe with a staged
+# resolution) is left untouched: pulling would fail, the abort below would discard
+# it, and git refuses the session's path-scoped commits until it is finished.
 git_op_in_progress() {
     local path
-    for path in rebase-merge rebase-apply MERGE_HEAD; do
+    for path in rebase-merge rebase-apply MERGE_HEAD CHERRY_PICK_HEAD REVERT_HEAD sequencer; do
         path="$(git rev-parse --git-path "$path" 2>/dev/null)"
         [ -n "$path" ] && [ -e "$path" ] && return 0
     done
     return 1
 }
 if git_op_in_progress; then
-    log "ERROR: a merge or rebase is already in progress — resolve it before the next run"
+    log "ERROR: a merge, rebase, cherry-pick or revert is already in progress — resolve it before the next run"
     exit 1
 else
     log "Pulling latest changes..."
+    PULLING=1
     git pull --rebase --autostash 2>&1 || {
         log "WARN: git pull failed, continuing with local state"
         # A conflicting rebase would leave the repo mid-rebase with conflict
@@ -196,6 +236,7 @@ else
         # restores the autostash) and keep the pre-pull state.
         git rebase --abort 2>/dev/null || true
     }
+    PULLING=0
 fi
 # A pull can exit 0 and still leave conflicts (re-applying the autostash).
 # Commits would fail all session, so stop here instead.
@@ -206,8 +247,7 @@ fi
 
 # --- Build system prompt ---
 SYSPROMPT_FILE=$(mktemp "/tmp/${AGENT_NAME,,}-sysprompt-XXXXXX")
-trap 'uncount_failed_run $?; release_lock; rm -f "$SYSPROMPT_FILE"' EXIT
-trap 'release_lock; rm -f "$SYSPROMPT_FILE"' INT TERM HUP
+trap 'uncount_failed_run "${STOP_STATUS:-$?}"; release_lock; rm -f "$SYSPROMPT_FILE"' EXIT
 
 log "Building system prompt from gptme.toml..."
 "$WORKSPACE/scripts/build-system-prompt.sh" > "$SYSPROMPT_FILE"
@@ -362,6 +402,15 @@ unset CLAUDE_CODE_ENTRYPOINT 2>/dev/null || true
 # on a non-zero exit (timeout=124, or claude erroring). Without this guard the
 # timeout branch and the git-push safety net below are unreachable on exactly the
 # failing runs we most want them to handle.
+# From here on a stop must not skip the push below: systemd signals the session
+# too, and the script carries on once it has ended. Remember the signal and die
+# from it after the push, so systemd still sees a clean stop.
+SESSION_STOP=
+# shellcheck disable=SC2317  # Called by trap, not directly
+note_stop() { SESSION_STOP="$1 $2"; }
+trap 'note_stop HUP 1' HUP
+trap 'note_stop INT 2' INT
+trap 'note_stop TERM 15' TERM
 EXIT_CODE=0
 timeout "$SCRIPT_TIMEOUT" bash -c 'exec 8>&- "$@"' _ claude -p \
     --dangerously-skip-permissions \
@@ -384,4 +433,13 @@ fi
 git push origin master 2>/dev/null || true
 
 log "=== $AGENT_NAME autonomous run finished (exit: $EXIT_CODE) ==="
+if [ -n "$SESSION_STOP" ]; then
+    # shellcheck disable=SC2086  # "SIGNAME NUMBER"
+    set -- $SESSION_STOP
+    # The gate judges the session, not the stop: a session that exited 0 or
+    # timed out (124) before a TERM during the push still counts for today.
+    STOP_STATUS=$EXIT_CODE
+    trap - "$1"
+    kill -s "$1" $$
+fi
 exit $EXIT_CODE

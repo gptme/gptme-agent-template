@@ -13,7 +13,9 @@ from pathlib import Path
 
 import pytest
 
-FORK = Path(__file__).resolve().parents[1] / "scripts" / "fork.sh"
+TEMPLATE = Path(__file__).resolve().parents[1]
+FORK = TEMPLATE / "scripts" / "fork.sh"
+HOOKS = Path("dotfiles/.config/git/hooks")
 
 
 def _git(*args: str, cwd: Path, env: dict[str, str]) -> str:
@@ -54,18 +56,28 @@ def _fork_env(tmp_path: Path) -> dict[str, str]:
     env.pop("WORKSPACE", None)
     _git("init", "-q", cwd=stub, env=env)
     (stub / "README.md").write_text("stub\n")
+    hooks = stub / HOOKS
+    hooks.mkdir(parents=True)
+    for hook in ("pre-commit", "prepare-commit-msg", "a-future-hook"):
+        (hooks / hook).write_text("#!/bin/sh\nexit 0\n")
+    for script in ("install.sh", "README.md", "chain-global-hooks.sh"):
+        (stub / "dotfiles" / script).write_text("stub\n")
     _git("add", ".", cwd=stub, env=env)
     _git("commit", "-qm", "stub", cwd=stub, env=env)
     return env
 
 
 def _fork(
-    tmp_path: Path, env: dict[str, str], target: str, name: str, *options: str
+    tmp_path: Path,
+    env: dict[str, str],
+    target: str,
+    name: str | None = None,
+    *options: str,
 ) -> subprocess.CompletedProcess[str]:
     work = tmp_path / "work"
     work.mkdir(exist_ok=True)
     return subprocess.run(
-        ["bash", str(FORK), *options, target, name],
+        ["bash", str(FORK), *options, target, *([name] if name is not None else [])],
         cwd=work,
         env=env,
         capture_output=True,
@@ -195,3 +207,49 @@ def test_tools_link_matches_agent_msg_docs(
     docs_path = "scripts/runs/agent-msg/README.md"
     assert (target / docs_path).is_file() == included
     assert (f"]({docs_path})" in (target / "TOOLS.md").read_text()) == included
+
+
+def test_fork_links_every_contrib_hook(tmp_path: Path) -> None:
+    """A hook without a link never runs, and nothing says so."""
+    env = _fork_env(tmp_path)
+    result = _fork(tmp_path, env, "./rover", "Rover")
+    assert result.returncode == 0, result.stdout + result.stderr
+    target = tmp_path / "work" / "rover"
+    linked = {p.name: p for p in (target / HOOKS).iterdir()}
+    assert set(linked) == {"pre-commit", "prepare-commit-msg", "a-future-hook"}
+    for name, link in linked.items():
+        assert link.is_symlink()
+        assert link.resolve() == (target / "gptme-contrib" / HOOKS / name).resolve()
+        assert link.exists(), f"dangling link for {name}"
+    assert (target / "dotfiles" / "chain-global-hooks.sh").exists()
+
+
+def test_template_links_every_contrib_hook() -> None:
+    """The template's own links are committed, so a submodule bump can miss one."""
+    contrib = TEMPLATE / "gptme-contrib" / HOOKS
+    if not contrib.is_dir():
+        pytest.skip("gptme-contrib is not checked out")
+    assert {p.name for p in (TEMPLATE / HOOKS).iterdir()} == {
+        p.name for p in contrib.iterdir()
+    }
+
+
+@pytest.mark.parametrize("option", ["--no-dotfiles", "--minimal", "-h"])
+def test_option_after_the_target_is_not_the_agent_name(
+    tmp_path: Path, option: str
+) -> None:
+    env = _fork_env(tmp_path)
+    result = _fork(tmp_path, env, "./agents/rover", option)
+    assert result.returncode == 1, result.stdout + result.stderr
+    assert "options go before the target" in result.stderr
+    assert not list((tmp_path / "work").iterdir()), "left something behind"
+
+
+def test_dash_name_from_the_directory_does_not_blame_an_option(tmp_path: Path) -> None:
+    """`fork.sh ./-bot` passed no option, so the hint must not mention one."""
+    env = _fork_env(tmp_path)
+    result = _fork(tmp_path, env, "./agents/-bot")
+    assert result.returncode == 1, result.stdout + result.stderr
+    assert "options go before" not in result.stderr
+    assert "pass a name as the second argument" in result.stderr
+    assert not list((tmp_path / "work").iterdir()), "left something behind"
