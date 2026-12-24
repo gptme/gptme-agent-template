@@ -43,6 +43,36 @@ do not add notes or footers between entries or after the last one.
 - **Source:** gptme/gptme-contrib#3824 and this PR
 - **Do:** Add `"env": {"MATCH_LESSONS_UNKNOWN_CATEGORY": "include"}` to `.claude/settings.json`, and update `gptme-contrib` to a commit that includes gptme/gptme-contrib#3824. Without it, lessons that declare `match.session_categories` (39 of the 99 in `gptme-contrib/lessons`) never fire under Claude Code unless your runner sets a category. Skip this if your runner already sets one.
 
+## 2026-12-24 - Git hooks: link all of gptme-contrib's hooks
+
+- **Action:** recommended
+- **Source:** #185
+- **Do:** Forks linked only 5 of the hooks, so `prepare-commit-msg` never added `Git-Session-Id` to commits. Add the missing links from the workspace root (hooks you already have are left alone): `for h in gptme-contrib/dotfiles/.config/git/hooks/*; do d="dotfiles/.config/git/hooks/${h##*/}"; [ -e "$d" ] || ln -s "../../../../$h" "$d"; done; ln -s ../gptme-contrib/dotfiles/chain-global-hooks.sh dotfiles/`. If you never ran `dotfiles/install.sh`, run it now.
+
+## 2026-12-24 - Runner: a stopped run no longer starts a session
+
+- **Action:** recommended
+- **Source:** #183
+- **Do:** Copy `scripts/runs/autonomous/autonomous-run-cc.sh` and `autonomous-run.sh` from a revision that includes #183, keeping your own configuration and prompt. Before this, stopping the Claude Code runner during its gates or pull still started a session, an unset variable in `~/.profile` ended every run without a message, and both runners started during an unfinished cherry-pick or revert.
+
+## 2026-12-24 - Agent messages: an outage no longer strands pending messages
+
+- **Action:** recommended
+- **Source:** #184
+- **Do:** If you use event-driven inbox pickup, copy `scripts/runs/agent-msg/agent-msg-run.sh` from a revision that includes #184, keeping your own configuration. Before this, three failed sessions in a row (an API outage of a few minutes) marked every pending message `STUCK` for good. Messages already stuck: `rm -rf state/agent-msg` retries them.
+
+## 2026-12-24 - Lessons: six bundled lessons never fired under Claude Code
+
+- **Action:** recommended
+- **Source:** #186
+- **Do:** Delete the `session_categories:` line from the lessons in `lessons/tools/` that have one, unless your runner sets `CASCADE_CATEGORY`. The Claude Code hook skips lessons with that field when no category is set.
+
+## 2026-12-24 - Memory bridge: right project dir for symlinked and non-ASCII paths
+
+- **Action:** recommended
+- **Source:** #187
+- **Do:** Copy `scripts/setup-memory.sh` and `scripts/install-deps.sh` from a revision that includes #187, then run `scripts/setup-memory.sh`. If the workspace path contains a symlink or a non-ASCII character, Claude Code has been writing its memories outside the repo; this moves them into `memory/`.
+
 ## 2026-11-29 - Runner: util-linux flock required on the service PATH
 
 - **Action:** required

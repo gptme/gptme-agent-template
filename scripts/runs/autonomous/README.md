@@ -320,7 +320,7 @@ fi
 
 ### Profile Sourcing Fails (CC backend)
 - Version managers (nvm, pyenv) may return non-zero in non-interactive shells
-- The CC script uses `source ~/.profile 2>/dev/null || true` to handle this
+- The CC script carries on after such errors and prints them in the run's log
 - If authentication fails, run `claude /login` interactively first
 
 ### Process Gets SIGSTOP in tmux/systemd

@@ -9,7 +9,6 @@ match:
     - "gh pr comment"
     - "gh issue comment"
     - "gh pr create"
-  session_categories: [social, cross-repo, code]
 description: "A posted gh comment or PR body is missing its backtick code spans (version names, code) because backticks inside a double-quoted --body were interpreted as command substitution"
 status: active
 ---

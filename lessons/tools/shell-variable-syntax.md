@@ -5,7 +5,6 @@ match:
     - "bare variable in shell"
     - "forgot the dollar prefix"
     - "command not found variable"
-  session_categories: [code, infrastructure]
 description: "A shell command fails with 'VARIABLE_NAME: command not found' because a variable was referenced as a bare word without the $ prefix"
 status: active
 ---

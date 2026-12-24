@@ -10,7 +10,9 @@ from __future__ import annotations
 
 import hashlib
 import json
+import os
 import shutil
+import signal
 import stat
 import subprocess
 import time
@@ -507,3 +509,311 @@ def test_failed_run_keeps_a_journal_the_caller_reserved(tmp_path: Path) -> None:
     journal.touch()
     assert _run(tmp_path, {"AGENT_JOURNAL_PATH": str(journal)}) == 1
     assert journal.exists()
+
+
+@pytest.mark.parametrize("operation", ["cherry-pick", "revert"])
+def test_no_session_during_unfinished_pick_or_revert(
+    tmp_path: Path, operation: str
+) -> None:
+    """Git refuses path-scoped commits until the operation is finished, so a
+    session started now could not commit anything."""
+    _diverged_repo(tmp_path, local_commit=True)
+    marker = tmp_path / "claude-ran"
+    (tmp_path / "bin" / "claude").write_text(f"#!/bin/bash\ntouch '{marker}'\n")
+    _git(tmp_path, "fetch", "-q", "origin")
+    if operation == "cherry-pick":
+        args = ["cherry-pick", "origin/master"]
+    else:
+        (tmp_path / "state.md").write_text("later edit\n")
+        _git(tmp_path, "commit", "-qam", "later")
+        args = ["revert", "--no-edit", "HEAD~1"]
+    conflict = subprocess.run(
+        ["git", *args],
+        cwd=tmp_path,
+        env={**_GIT_ENV, "HOME": str(tmp_path)},
+        capture_output=True,
+    )
+    assert conflict.returncode != 0, "setup: the operation should conflict"
+    (tmp_path / "state.md").write_text("resolved\n")
+    _git(tmp_path, "add", "state.md")
+
+    result = _run_result(tmp_path, {"FORCE_SESSION": "1"})
+
+    assert result.returncode == 1, result.stdout + result.stderr
+    assert "already in progress" in result.stdout
+    assert _git(tmp_path, "show", ":state.md") == "resolved\n"
+    assert not marker.exists()
+
+
+@pytest.mark.parametrize(
+    "profile",
+    [
+        'export LD_LIBRARY_PATH="/opt/foo/lib:$LD_LIBRARY_PATH"\n',
+        "set +e +u\nfalse\n",
+    ],
+)
+def test_profile_that_works_in_a_login_shell_does_not_end_the_run(
+    tmp_path: Path, profile: str
+) -> None:
+    _setup_workspace(tmp_path)
+    marker = tmp_path / "claude-ran"
+    (tmp_path / "bin" / "claude").write_text(f"#!/bin/bash\ntouch '{marker}'\n")
+    (tmp_path / ".profile").write_text(profile)
+    result = _run_result(tmp_path)
+    assert result.returncode == 0, result.stdout + result.stderr
+    assert marker.exists()
+
+
+def test_profile_errors_are_shown_and_strict_mode_is_restored(tmp_path: Path) -> None:
+    _setup_workspace(tmp_path)
+    (tmp_path / ".profile").write_text("set +e +u\necho broken-tool >&2\n")
+    (tmp_path / "scripts" / "build-system-prompt.sh").write_text(
+        "#!/bin/bash\nexit 1\n"
+    )
+    result = _run_result(tmp_path)
+    assert "broken-tool" in result.stderr
+    assert result.returncode == 1, "the run went on after a failed step"
+
+
+def _stop_run_when(
+    tmp_path: Path, ready: Path, sig: signal.Signals, close_output: bool = False
+) -> tuple[int, str]:
+    """Start the runner, signal its process group once `ready` exists (what
+    systemctl stop and Ctrl-C do), and return its exit status and output.
+    `close_output` closes the reader of its output just before the signal."""
+    script = tmp_path / "scripts" / "runs" / "autonomous" / "autonomous-run-cc.sh"
+    run = subprocess.Popen(
+        ["bash", str(script)],
+        env={"PATH": f"{tmp_path}/bin:/usr/bin:/bin", "HOME": str(tmp_path)},
+        stdin=subprocess.DEVNULL,
+        stdout=subprocess.PIPE,
+        stderr=subprocess.STDOUT,
+        text=True,
+        start_new_session=True,
+    )
+    try:
+        for _ in range(100):
+            if ready.exists():
+                break
+            time.sleep(0.1)
+        assert ready.exists(), "the runner never got to the step under test"
+        if close_output:
+            assert run.stdout is not None
+            run.stdout.close()
+            run.stdout = None
+        os.killpg(run.pid, sig)
+        output, _ = run.communicate(timeout=15)
+    finally:
+        if run.poll() is None:
+            os.killpg(run.pid, signal.SIGKILL)
+            run.wait()
+    return run.returncode, output
+
+
+@pytest.mark.parametrize(
+    "sig", [signal.SIGTERM, signal.SIGINT, signal.SIGHUP], ids=lambda s: s.name
+)
+@pytest.mark.parametrize("step", ["quota gate", "session gate", "pull", "prompt"])
+def test_stop_before_the_session_ends_the_run(
+    tmp_path: Path, step: str, sig: signal.Signals
+) -> None:
+    """The steps before the session tolerate failures, so an interrupted one
+    must not be mistaken for a failed one and go on to start the agent."""
+    _setup_workspace(tmp_path)
+    marker = tmp_path / "claude-ran"
+    (tmp_path / "bin" / "claude").write_text(f"#!/bin/bash\ntouch '{marker}'\n")
+    contrib = tmp_path / "gptme-contrib" / "scripts"
+    state = tmp_path / "state" / "session-gate.json"
+    ready = tmp_path / "ready"
+    wait = f"touch '{ready}'; sleep 5"
+    (contrib / "runs" / "autonomous" / "session-gate.py").write_text(FAKE_GATE)
+    if step == "quota gate":
+        (contrib / "quota-gate.sh").write_text(f"quota_gate_check() {{ {wait}; }}\n")
+    elif step == "session gate":
+        (contrib / "runs" / "autonomous" / "session-gate.py").write_text(
+            f"import time\nopen({str(ready)!r}, 'w').close()\ntime.sleep(5)\n"
+        )
+    elif step == "pull":
+        (tmp_path / "bin" / "git").write_text(
+            f'#!/bin/bash\n[ "$1" != pull ] || {{ {wait}; }}\n'
+        )
+    else:
+        (tmp_path / "scripts" / "build-system-prompt.sh").write_text(
+            f"#!/bin/bash\n{wait}\n"
+        )
+
+    code, output = _stop_run_when(tmp_path, ready, sig)
+
+    assert not marker.exists(), output
+    # Killed by the signal, not an exit with 143, which systemd reports as a failure.
+    assert code == -sig, output
+    assert not state.exists(), "a stopped run was counted as the day's run"
+    assert _lockfile(tmp_path).read_text() == "", "lock still names the stopped run"
+
+
+@pytest.mark.parametrize(
+    "sig", [signal.SIGTERM, signal.SIGINT, signal.SIGHUP], ids=lambda s: s.name
+)
+def test_stop_before_the_session_keeps_its_signal_when_nothing_reads(
+    tmp_path: Path, sig: signal.Signals
+) -> None:
+    """With `tee` gone, the stop message must not turn the exit into SIGPIPE."""
+    _setup_workspace(tmp_path)
+    ready = tmp_path / "ready"
+    (tmp_path / "scripts" / "build-system-prompt.sh").write_text(
+        f"#!/bin/bash\ntouch '{ready}'; sleep 5\n"
+    )
+
+    code, _ = _stop_run_when(tmp_path, ready, sig, close_output=True)
+
+    assert code == -sig
+
+
+def test_stop_as_the_gate_finishes_is_not_counted(tmp_path: Path) -> None:
+    """`kill <runner>` reaches only the runner: the gate completes and notes the
+    run before the runner acts on the signal."""
+    _setup_workspace(tmp_path)
+    ready = tmp_path / "ready"
+    contrib = tmp_path / "gptme-contrib" / "scripts" / "runs" / "autonomous"
+    (contrib / "session-gate.py").write_text(
+        "import signal, time\n"
+        "signal.signal(signal.SIGTERM, signal.SIG_IGN)\n"
+        f"open({str(ready)!r}, 'w').close()\ntime.sleep(1)\n" + FAKE_GATE
+    )
+    code, output = _stop_run_when(tmp_path, ready, signal.SIGTERM)
+    assert code == -signal.SIGTERM, output
+    assert not (tmp_path / "state" / "session-gate.json").exists(), output
+
+
+def test_stop_during_the_pull_leaves_no_unfinished_rebase(tmp_path: Path) -> None:
+    """Every later run refuses to start while a rebase is in progress."""
+    _diverged_repo(tmp_path, local_commit=True)
+    ready = tmp_path / "ready"
+    # Real git, except that the pull is still running after its rebase stopped
+    # at the conflict: the moment at which a stop would strand the rebase.
+    git = tmp_path / "bin" / "git"
+    git.write_text(
+        "#!/bin/bash\n"
+        '/usr/bin/git "$@"; rc=$?\n'
+        f"[ \"$1\" != pull ] || {{ touch '{ready}'; sleep 5; }}\n"
+        "exit $rc\n"
+    )
+    git.chmod(0o755)
+
+    code, output = _stop_run_when(tmp_path, ready, signal.SIGTERM)
+
+    assert "CONFLICT" in output, "setup: the pull never hit the conflict"
+    assert code == -signal.SIGTERM, output
+    assert not (tmp_path / ".git" / "rebase-merge").exists(), "left mid-rebase"
+    assert (tmp_path / "state.md").read_text() == "local edit\n"
+
+
+def test_stop_during_the_session_still_pushes(tmp_path: Path) -> None:
+    """Commits the session made before the stop must still reach the remote."""
+    _setup_workspace(tmp_path)
+    ready = tmp_path / "ready"
+    pushed = tmp_path / "pushed"
+    (tmp_path / "bin" / "claude").write_text(
+        f"#!/bin/bash\ntouch '{ready}'\nexec sleep 5\n"
+    )
+    (tmp_path / "bin" / "git").write_text(
+        f"#!/bin/bash\n[ \"$1\" != push ] || touch '{pushed}'\n"
+    )
+    script = tmp_path / "scripts" / "runs" / "autonomous" / "autonomous-run-cc.sh"
+    # `timeout` moves itself to its own process group; systemd signals it too.
+    script.write_text(
+        script.read_text().replace("\ntimeout ", "\ntimeout --foreground ")
+    )
+
+    code, output = _stop_run_when(tmp_path, ready, signal.SIGTERM)
+
+    assert pushed.exists(), output
+    # Killed by the signal, not an exit with 143, which systemd reports as a failure.
+    assert code == -signal.SIGTERM, output
+
+
+@pytest.mark.parametrize(
+    "sig", [signal.SIGTERM, signal.SIGINT, signal.SIGHUP], ids=lambda s: s.name
+)
+def test_stop_during_the_session_pushes_when_nothing_reads_the_output(
+    tmp_path: Path, sig: signal.Signals
+) -> None:
+    """Ctrl-C on `... | tee` also kills `tee`: the log lines before the push
+    then write to a closed pipe, which must not end the script."""
+    _setup_workspace(tmp_path)
+    ready = tmp_path / "ready"
+    pushed = tmp_path / "pushed"
+    (tmp_path / "bin" / "claude").write_text(
+        f"#!/bin/bash\ntouch '{ready}'\nexec sleep 5\n"
+    )
+    (tmp_path / "bin" / "git").write_text(
+        f"#!/bin/bash\n[ \"$1\" != push ] || touch '{pushed}'\n"
+    )
+    script = tmp_path / "scripts" / "runs" / "autonomous" / "autonomous-run-cc.sh"
+    script.write_text(
+        script.read_text().replace("\ntimeout ", "\ntimeout --foreground ")
+    )
+
+    code, _ = _stop_run_when(tmp_path, ready, sig, close_output=True)
+
+    assert pushed.exists()
+    assert code == -sig
+
+
+@pytest.mark.parametrize(
+    ("inherited", "claude_exit", "counted"), [("0", 3, False), ("1", 0, True)]
+)
+def test_inherited_stop_status_does_not_hide_the_exit_status(
+    tmp_path: Path, inherited: str, claude_exit: int, counted: bool
+) -> None:
+    """The EXIT traps prefer STOP_STATUS to the real status, so a value from the
+    environment would roll back (or keep) the wrong run."""
+    _setup_workspace(tmp_path)
+    contrib = tmp_path / "gptme-contrib" / "scripts" / "runs" / "autonomous"
+    (contrib / "session-gate.py").write_text(FAKE_GATE)
+    (tmp_path / "bin" / "claude").write_text(f"#!/bin/bash\nexit {claude_exit}\n")
+    script = tmp_path / "scripts" / "runs" / "autonomous" / "autonomous-run-cc.sh"
+    result = subprocess.run(
+        ["bash", str(script)],
+        env={
+            "PATH": f"{tmp_path}/bin:/usr/bin:/bin",
+            "HOME": str(tmp_path),
+            "STOP_STATUS": inherited,
+        },
+        stdin=subprocess.DEVNULL,
+        capture_output=True,
+        text=True,
+        timeout=30,
+    )
+    assert result.returncode == claude_exit, result.stderr
+    assert (tmp_path / "state" / "session-gate.json").exists() is counted
+
+
+def test_noclobber_profile_does_not_block_the_lock(tmp_path: Path) -> None:
+    """`set -C` in ~/.profile would make `echo $$ > "$LOCKFILE"` fail every run."""
+    _setup_workspace(tmp_path)
+    marker = tmp_path / "claude-ran"
+    (tmp_path / "bin" / "claude").write_text(f"#!/bin/bash\ntouch '{marker}'\n")
+    (tmp_path / ".profile").write_text("set -C\n")
+    _lockfile(tmp_path).parent.mkdir(parents=True, exist_ok=True)
+    _lockfile(tmp_path).write_text("")
+    result = _run_result(tmp_path)
+    assert result.returncode == 0, result.stdout + result.stderr
+    assert marker.exists()
+
+
+def test_stop_during_the_push_keeps_a_finished_session_counted(tmp_path: Path) -> None:
+    """A stop after the session finished (shutdown during the push) must not
+    hand the gate 128+N and undo the day's note for a run that completed."""
+    _setup_workspace(tmp_path)
+    contrib = tmp_path / "gptme-contrib" / "scripts" / "runs" / "autonomous"
+    (contrib / "session-gate.py").write_text(FAKE_GATE)
+    ready = tmp_path / "ready"
+    (tmp_path / "bin" / "claude").write_text("#!/bin/bash\nexit 0\n")
+    (tmp_path / "bin" / "git").write_text(
+        f"#!/bin/bash\n[ \"$1\" != push ] || {{ touch '{ready}'; sleep 5; }}\n"
+    )
+    code, output = _stop_run_when(tmp_path, ready, signal.SIGTERM)
+    assert code == -signal.SIGTERM, output
+    state = tmp_path / "state" / "session-gate.json"
+    assert state.exists() and "today" in state.read_text(), output
