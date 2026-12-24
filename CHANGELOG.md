@@ -47,13 +47,13 @@ do not add notes or footers between entries or after the last one.
 
 - **Action:** recommended
 - **Source:** #183
-- **Do:** Copy the updated `scripts/runs/autonomous/autonomous-run-cc.sh` and `autonomous-run.sh`, keeping your own configuration and prompt. Before this, stopping the Claude Code runner during its gates or pull still started a session, an unset variable in `~/.profile` ended every run without a message, and both runners started during an unfinished cherry-pick or revert.
+- **Do:** Copy `scripts/runs/autonomous/autonomous-run-cc.sh` and `autonomous-run.sh` from a revision that includes #183, keeping your own configuration and prompt. Before this, stopping the Claude Code runner during its gates or pull still started a session, an unset variable in `~/.profile` ended every run without a message, and both runners started during an unfinished cherry-pick or revert.
 
 ## 2026-12-24 - Agent messages: an outage no longer strands pending messages
 
 - **Action:** recommended
 - **Source:** #184
-- **Do:** If you use event-driven inbox pickup, copy the updated `scripts/runs/agent-msg/agent-msg-run.sh`, keeping your own configuration. Before this, three failed sessions in a row (an API outage of a few minutes) marked every pending message `STUCK` for good. Messages already stuck: `rm -rf state/agent-msg` retries them.
+- **Do:** If you use event-driven inbox pickup, copy `scripts/runs/agent-msg/agent-msg-run.sh` from a revision that includes #184, keeping your own configuration. Before this, three failed sessions in a row (an API outage of a few minutes) marked every pending message `STUCK` for good. Messages already stuck: `rm -rf state/agent-msg` retries them.
 
 ## 2026-12-24 - Lessons: six bundled lessons never fired under Claude Code
 
@@ -65,7 +65,7 @@ do not add notes or footers between entries or after the last one.
 
 - **Action:** recommended
 - **Source:** #187
-- **Do:** Copy `scripts/setup-memory.sh` and `scripts/install-deps.sh`, then run `scripts/setup-memory.sh`. If the workspace path contains a symlink or a non-ASCII character, Claude Code has been writing its memories outside the repo; this moves them into `memory/`.
+- **Do:** Copy `scripts/setup-memory.sh` and `scripts/install-deps.sh` from a revision that includes #187, then run `scripts/setup-memory.sh`. If the workspace path contains a symlink or a non-ASCII character, Claude Code has been writing its memories outside the repo; this moves them into `memory/`.
 
 ## 2026-11-29 - Runner: util-linux flock required on the service PATH
 
