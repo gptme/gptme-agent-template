@@ -638,7 +638,8 @@ def test_stop_before_the_session_ends_the_run(
     code, output = _stop_run_when(tmp_path, ready, sig)
 
     assert not marker.exists(), output
-    assert code == 128 + sig, output
+    # Killed by the signal, not an exit with 143, which systemd reports as a failure.
+    assert code == -sig, output
     assert not state.exists(), "a stopped run was counted as the day's run"
     assert _lockfile(tmp_path).read_text() == "", "lock still names the stopped run"
 
@@ -655,7 +656,7 @@ def test_stop_as_the_gate_finishes_is_not_counted(tmp_path: Path) -> None:
         f"open({str(ready)!r}, 'w').close()\ntime.sleep(1)\n" + FAKE_GATE
     )
     code, output = _stop_run_when(tmp_path, ready, signal.SIGTERM)
-    assert code == 128 + signal.SIGTERM, output
+    assert code == -signal.SIGTERM, output
     assert not (tmp_path / "state" / "session-gate.json").exists(), output
 
 
@@ -677,7 +678,7 @@ def test_stop_during_the_pull_leaves_no_unfinished_rebase(tmp_path: Path) -> Non
     code, output = _stop_run_when(tmp_path, ready, signal.SIGTERM)
 
     assert "CONFLICT" in output, "setup: the pull never hit the conflict"
-    assert code == 128 + signal.SIGTERM, output
+    assert code == -signal.SIGTERM, output
     assert not (tmp_path / ".git" / "rebase-merge").exists(), "left mid-rebase"
     assert (tmp_path / "state.md").read_text() == "local edit\n"
 

@@ -114,17 +114,22 @@ release_lock() {
 PULLING=0
 # shellcheck disable=SC2317  # Called by trap, not directly
 stop_run() {
-    # $1: signal number
-    log "Stopped by signal $1 before the session started"
+    # $1: signal name, $2: signal number
+    log "Stopped by SIG$1 before the session started"
     # An unfinished rebase would make every later run refuse to start.
     [ "$PULLING" = 0 ] || git rebase --abort 2>/dev/null || true
-    exit $((128 + $1))
+    # Die from the signal itself: systemd counts that as a clean stop, but marks
+    # the service failed on an ordinary exit with 143. The EXIT trap still runs,
+    # with $? = 0, so it takes the status from STOP_STATUS.
+    STOP_STATUS=$((128 + $2))
+    trap - "$1"
+    kill -s "$1" $$
 }
 
 trap release_lock EXIT
-trap 'stop_run 1' HUP
-trap 'stop_run 2' INT
-trap 'stop_run 15' TERM
+trap 'stop_run HUP 1' HUP
+trap 'stop_run INT 2' INT
+trap 'stop_run TERM 15' TERM
 acquire_lock
 
 log "=== $AGENT_NAME autonomous run starting (backend: claude-code, model: $MODEL) ==="
@@ -156,7 +161,7 @@ uncount_failed_run() {
         rm -f "$GATE_STATE"
     fi
 }
-trap 'uncount_failed_run $?; release_lock' EXIT
+trap 'uncount_failed_run "${STOP_STATUS:-$?}"; release_lock' EXIT
 if [ "${FORCE_SESSION:-0}" != "1" ]; then
     # Quota gate: skip when the Claude subscription quota is near-exhausted, so
     # scheduled runs don't burn the last of a weekly budget on low-value work.
@@ -230,7 +235,7 @@ fi
 
 # --- Build system prompt ---
 SYSPROMPT_FILE=$(mktemp "/tmp/${AGENT_NAME,,}-sysprompt-XXXXXX")
-trap 'uncount_failed_run $?; release_lock; rm -f "$SYSPROMPT_FILE"' EXIT
+trap 'uncount_failed_run "${STOP_STATUS:-$?}"; release_lock; rm -f "$SYSPROMPT_FILE"' EXIT
 
 log "Building system prompt from gptme.toml..."
 "$WORKSPACE/scripts/build-system-prompt.sh" > "$SYSPROMPT_FILE"
