@@ -110,7 +110,7 @@ def test_gptme_agent_command_keeps_its_name(tmp_path: Path) -> None:
     target = tmp_path / "work" / "rover"
     readme = (target / "scripts/runs/autonomous/README.md").read_text()
     assert "\ngptme-agent install " in readme
-    assert 'unit="gptme-agent-$(basename "$PWD").service"' in readme
+    assert 'unit="gptme-agent-$(basename "$(pwd -P)").service"' in readme
     assert "Rover" not in readme
     assert (target / "ABOUT.md").read_text().startswith("# About Rover\n")
 
