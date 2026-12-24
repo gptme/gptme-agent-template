@@ -7,6 +7,8 @@ version check runs without needing an old interpreter installed.
 from __future__ import annotations
 
 import os
+import re
+import shutil
 import stat
 import subprocess
 import sys
@@ -14,7 +16,17 @@ from pathlib import Path
 
 import pytest
 
-SCRIPT = Path(__file__).resolve().parents[1] / "scripts" / "install-deps.sh"
+SCRIPTS = Path(__file__).resolve().parents[1] / "scripts"
+
+
+def _agent(tmp_path: Path) -> Path:
+    """An agent workspace with copies of the scripts: install-deps.sh sets up
+    memory/ in the workspace it belongs to, which must not be this checkout."""
+    scripts = tmp_path / "agent" / "scripts"
+    scripts.mkdir(parents=True)
+    for name in ("install-deps.sh", "setup-memory.sh"):
+        shutil.copy2(SCRIPTS / name, scripts / name)
+    return scripts / "install-deps.sh"
 
 
 def _run_with_python(
@@ -32,9 +44,8 @@ def _run_with_python(
         f'exec "{sys.executable}" -I -c "import sys; sys.version_info = {version!r}; exec(sys.argv[1])" "${{@:2}}"\n'
     )
     fake.chmod(fake.stat().st_mode | stat.S_IEXEC)
-    # Isolate HOME/CLAUDE_HOME/WORKSPACE: the script ends by running
-    # setup-memory.sh, which must never see (or relocate) the developer's real
-    # Claude Code memory directory.
+    # Isolate HOME/CLAUDE_HOME: the script ends by running setup-memory.sh, which
+    # must never see (or relocate) the developer's real Claude Code memory directory.
     home = tmp_path / "home"
     home.mkdir()
     env = {
@@ -43,10 +54,9 @@ def _run_with_python(
         "NO_COLOR": "1",
         "HOME": str(home),
         "CLAUDE_HOME": str(home / ".claude"),
-        "WORKSPACE": str(tmp_path / "workspace"),
     }
     return subprocess.run(
-        ["bash", str(SCRIPT)],
+        ["bash", str(_agent(tmp_path))],
         capture_output=True,
         text=True,
         env=env,
@@ -101,10 +111,9 @@ def test_missing_recommended_tool_does_not_abort(tmp_path: Path) -> None:
         "NO_COLOR": "1",
         "HOME": str(home),
         "CLAUDE_HOME": str(home / ".claude"),
-        "WORKSPACE": str(tmp_path / "workspace"),
     }
     result = subprocess.run(
-        ["bash", str(SCRIPT)],
+        ["bash", str(_agent(tmp_path))],
         capture_output=True,
         text=True,
         env=env,
@@ -114,3 +123,93 @@ def test_missing_recommended_tool_does_not_abort(tmp_path: Path) -> None:
     assert "tree: not found" in result.stdout
     assert "Memory bridge:" in result.stdout, result.stdout
     assert "Missing" in result.stdout and "tree" in result.stdout.split("Missing")[-1]
+
+
+def test_failing_install_step_does_not_stop_the_others(tmp_path: Path) -> None:
+    """pip refuses to install pipx (PEP 668, stock Debian/Ubuntu). The run must go
+    on, and use the uv it just installed, which is not on the caller's PATH."""
+    home = tmp_path / "home"
+    home.mkdir()
+    path = _path_without(
+        tmp_path,
+        {"pipx", "uv", "gptme", "gptme-sessions", "prek", "pre-commit"}
+        | {"python3", "curl"},
+    )
+    uv = """#!/bin/sh
+[ "$1 $2" = "tool install" ] || exit 0
+echo "$3" >> "$HOME/uv-installed"
+printf '#!/bin/sh\\n' > "$HOME/.local/bin/${3%%[*}"
+chmod +x "$HOME/.local/bin/${3%%[*}"
+"""
+    stubs = {
+        "python3": f"""#!/bin/sh
+[ "$1 $2" = "-m pip" ] && {{ echo "error: externally-managed-environment" >&2; exit 1; }}
+exec "{sys.executable}" "$@"
+""",
+        # What `curl ... | sh` runs: an installer that puts uv in ~/.local/bin.
+        "curl": f"""#!/bin/sh
+cat <<'INSTALLER'
+mkdir -p "$HOME/.local/bin"
+cat > "$HOME/.local/bin/uv" <<'UV'
+{uv}UV
+chmod +x "$HOME/.local/bin/uv"
+INSTALLER
+""",
+    }
+    for name, body in stubs.items():
+        stub = Path(path) / name
+        stub.write_text(body)
+        stub.chmod(0o755)
+    result = subprocess.run(
+        ["bash", str(_agent(tmp_path)), "--install"],
+        capture_output=True,
+        text=True,
+        env={
+            **os.environ,
+            "PATH": path,
+            "HOME": str(home),
+            "CLAUDE_HOME": str(home / ".claude"),
+        },
+        timeout=120,
+        check=False,
+    )
+    assert "could not install pipx" in result.stdout, result.stdout + result.stderr
+    assert "could not install uv" not in result.stdout
+    assert (home / "uv-installed").read_text().splitlines() == [
+        "gptme[server,browser,telemetry]",
+        "prek",
+    ]
+    assert "Some dependencies were auto-installed" in result.stdout
+
+
+def test_memory_of_the_callers_project_is_left_alone(tmp_path: Path) -> None:
+    """Started from another project, the memory bridge is still the agent's own."""
+    home = tmp_path / "home"
+    projects = home / ".claude" / "projects"
+    other = tmp_path / "other"
+    other.mkdir()
+    subprocess.run(["git", "init", "-q", str(other)], check=True)
+    note = projects / re.sub(r"[^A-Za-z0-9]", "-", str(other)) / "memory" / "note.md"
+    note.parent.mkdir(parents=True)
+    note.write_text("note\n")
+    script = _agent(tmp_path)
+    env = {
+        **os.environ,
+        "HOME": str(home),
+        "CLAUDE_HOME": str(home / ".claude"),
+        "WORKSPACE": str(other),
+    }
+    result = subprocess.run(
+        ["bash", str(script)],
+        cwd=other,
+        capture_output=True,
+        text=True,
+        env=env,
+        timeout=120,
+        check=False,
+    )
+    assert not (other / "memory").exists(), result.stdout
+    assert note.is_file() and not note.parent.is_symlink()
+    agent = script.parents[1]
+    bridge = projects / re.sub(r"[^A-Za-z0-9]", "-", str(agent)) / "memory"
+    assert bridge.resolve() == (agent / "memory").resolve()

@@ -39,7 +39,11 @@
 
 set -euo pipefail
 
-WORKSPACE="${WORKSPACE:-$(git rev-parse --show-toplevel 2>/dev/null || pwd)}"
+# Default to the workspace this script belongs to, not the caller's directory: run
+# from another project, it would otherwise move that project's memories.
+# Physical path (pwd -P): Claude Code resolves symlinks before naming its project dir.
+WORKSPACE="${WORKSPACE:-$(dirname "${BASH_SOURCE[0]}")/..}"
+WORKSPACE="$(CDPATH='' cd -- "$WORKSPACE" && pwd -P)"
 MEMORY_DIR="${MEMORY_DIR:-memory}"
 REPO_MEMORY="$WORKSPACE/$MEMORY_DIR"
 CLAUDE_HOME="${CLAUDE_HOME:-$HOME/.claude}"
@@ -52,8 +56,14 @@ usage() {
 # Claude Code mangles the absolute workspace path into its project dir name by
 # replacing every non-alphanumeric character ('/', '.', '_', ...) with '-'.
 # e.g. /home/agent/my_workspace -> -home-agent-my-workspace
+# It works on UTF-16 code units, so an emoji becomes two dashes. Python rather
+# than sed, whose idea of a character depends on the locale.
 mangle_path() {
-    printf '%s' "$1" | sed 's#[^A-Za-z0-9]#-#g'
+    python3 -I -c '
+import os, re, sys
+path = os.fsencode(sys.argv[1]).decode("utf-8", "replace")
+print(re.sub("[^A-Za-z0-9]", lambda m: "-" * (len(m[0].encode("utf-16-le")) // 2), path))
+' "$1"
 }
 
 CHECK_ONLY=0
