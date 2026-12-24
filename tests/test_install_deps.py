@@ -18,6 +18,9 @@ import pytest
 
 SCRIPTS = Path(__file__).resolve().parents[1] / "scripts"
 
+# A caller's MEMORY_DIR would move the memory these tests look for.
+_ENV = {k: v for k, v in os.environ.items() if k != "MEMORY_DIR"}
+
 
 def _agent(tmp_path: Path) -> Path:
     """An agent workspace with copies of the scripts: install-deps.sh sets up
@@ -49,7 +52,7 @@ def _run_with_python(
     home = tmp_path / "home"
     home.mkdir()
     env = {
-        **os.environ,
+        **_ENV,
         "PATH": f"{bindir}:{os.environ['PATH']}",
         "NO_COLOR": "1",
         "HOME": str(home),
@@ -106,7 +109,7 @@ def test_missing_recommended_tool_does_not_abort(tmp_path: Path) -> None:
     home = tmp_path / "home"
     home.mkdir()
     env = {
-        **os.environ,
+        **_ENV,
         "PATH": _path_without(tmp_path, {"tree"}),
         "NO_COLOR": "1",
         "HOME": str(home),
@@ -165,7 +168,7 @@ INSTALLER
         capture_output=True,
         text=True,
         env={
-            **os.environ,
+            **_ENV,
             "PATH": path,
             "HOME": str(home),
             "CLAUDE_HOME": str(home / ".claude"),
@@ -182,6 +185,40 @@ INSTALLER
     assert "Some dependencies were auto-installed" in result.stdout
 
 
+def test_pipx_in_pips_own_user_directory_is_used(tmp_path: Path) -> None:
+    """On macOS pip installs to ~/Library/Python/3.X/bin, not ~/.local/bin."""
+    home = tmp_path / "home"
+    home.mkdir()
+    base = tmp_path / "pip-user-base"
+    path = _path_without(
+        tmp_path, {"pipx", "uv", "gptme", "gptme-sessions", "prek", "python3", "curl"}
+    )
+    python = Path(path) / "python3"
+    python.write_text(f"""#!/bin/sh
+case "$1 $2" in
+    "-m site") echo "{base}" ;;
+    "-m pip")
+        mkdir -p "{base}/bin"
+        printf '#!/bin/sh\\necho "$@" >> "%s/pipx-calls"\\n' "$HOME" > "{base}/bin/pipx"
+        chmod +x "{base}/bin/pipx" ;;
+    *) exec "{sys.executable}" "$@" ;;
+esac
+""")
+    python.chmod(0o755)
+    result = subprocess.run(
+        ["bash", str(_agent(tmp_path)), "--install"],
+        capture_output=True,
+        text=True,
+        env={**_ENV, "PATH": path, "HOME": str(home), "CLAUDE_HOME": str(home / "c")},
+        timeout=120,
+        check=False,
+    )
+    assert "could not install pipx" not in result.stdout, result.stdout + result.stderr
+    calls = (home / "pipx-calls").read_text().splitlines()
+    assert "ensurepath" in calls
+    assert "install gptme[server,browser,telemetry]" in calls
+
+
 def test_memory_of_the_callers_project_is_left_alone(tmp_path: Path) -> None:
     """Started from another project, the memory bridge is still the agent's own."""
     home = tmp_path / "home"
@@ -194,7 +231,7 @@ def test_memory_of_the_callers_project_is_left_alone(tmp_path: Path) -> None:
     note.write_text("note\n")
     script = _agent(tmp_path)
     env = {
-        **os.environ,
+        **_ENV,
         "HOME": str(home),
         "CLAUDE_HOME": str(home / ".claude"),
         "WORKSPACE": str(other),
