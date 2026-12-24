@@ -131,18 +131,21 @@ if [ "${#DISPATCH[@]}" -eq 0 ]; then
     exit 0
 fi
 
-# A batch timed out or kept failing, maybe because of one message. Take turns by
-# file name, starting after the one tried last (its name is in the file), so
-# that message cannot hold up the others.
+# A batch timed out or kept failing, maybe because of one message. Take turns in
+# rounds, oldest first, so that message cannot hold up the others. The file lists
+# who still has a turn in this round; messages that arrive meanwhile wait for the
+# next one, so a steady stream of them cannot hold up an older message either.
+ROUND=()
 if [ -f "$STATE_DIR/one-at-a-time" ]; then
-    LAST="$(cat "$STATE_DIR/one-at-a-time")"
-    FIRST=""
-    NEXT=""
-    for p in "${DISPATCH[@]}"; do
-        if [ -z "$FIRST" ] || [[ "$p" < "$FIRST" ]]; then FIRST="$p"; fi
-        if [[ "$p" > "$LAST" ]] && { [ -z "$NEXT" ] || [[ "$p" < "$NEXT" ]]; }; then NEXT="$p"; fi
-    done
-    DISPATCH=("${NEXT:-$FIRST}")
+    while IFS= read -r name; do
+        for p in "${DISPATCH[@]}"; do
+            if [ "$p" = "$name" ]; then ROUND+=("$p"); fi
+        done
+    done <"$STATE_DIR/one-at-a-time"
+    if [ "${#ROUND[@]}" -eq 0 ]; then
+        mapfile -t ROUND < <(printf '%s\n' "${DISPATCH[@]}" | LC_ALL=C sort)
+    fi
+    DISPATCH=("${ROUND[0]}")
 fi
 
 # --- Backoff after failed sessions -----------------------------------------
@@ -259,7 +262,7 @@ for p in "${DISPATCH[@]}"; do
 done
 
 if [ -f "$STATE_DIR/one-at-a-time" ]; then
-    echo "${DISPATCH[0]}" >"$STATE_DIR/one-at-a-time"
+    printf '%s\n' "${ROUND[@]:1}" >"$STATE_DIR/one-at-a-time"
 fi
 
 # --- Launch ----------------------------------------------------------------

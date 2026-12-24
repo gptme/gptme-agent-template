@@ -59,7 +59,7 @@ it logs `nothing pending` and exits without starting a model session.
   messages: there is no telling which one was slow.
 - **One at a time.** After a batch times out, or fails three times in a row, messages
   take turns in sessions of their own until the inbox is empty. A slow or broken
-  message then holds up nobody else.
+  message then holds up nobody else. New messages join in the next round of turns.
 - **Budget.** The inbox forces discovery, not the budget. Before launching, the script
   runs the same `gptme-contrib/scripts/quota-gate.sh` check as the scheduled runner,
   for the session's model. A blocked check leaves the messages pending and the attempt
