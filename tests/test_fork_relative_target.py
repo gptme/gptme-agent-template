@@ -213,7 +213,7 @@ def test_option_after_the_target_is_not_the_agent_name(
     tmp_path: Path, option: str
 ) -> None:
     env = _fork_env(tmp_path)
-    result = _fork(tmp_path, env, "./rover", option)
+    result = _fork(tmp_path, env, "./agents/rover", option)
     assert result.returncode == 1, result.stdout + result.stderr
     assert "options go before the target" in result.stderr
-    assert not (tmp_path / "work" / "rover").exists()
+    assert not list((tmp_path / "work").iterdir()), "left something behind"

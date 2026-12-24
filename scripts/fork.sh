@@ -141,9 +141,6 @@ if [[ "$TARGET_DIR" != /* ]] && [[ "$TARGET_DIR" != ./* ]] && [[ "$TARGET_DIR" !
     TARGET_DIR="$(realpath .)/${TARGET_DIR}"
 fi
 
-# Create parent directories if needed
-mkdir -p "$(dirname "$TARGET_DIR")"
-
 # If a name is provided, use it
 # Else, extract agent name from the last directory component, whether it has -agent suffix or not
 NEW_AGENT="${2:-$(basename "$TARGET_DIR" | sed 's/-agent$//')}"
@@ -159,6 +156,9 @@ if [[ "$NEW_AGENT" == -* ]]; then
     echo "Error: invalid agent name '$NEW_AGENT': must not start with '-' (options go before the target directory)" >&2
     exit 1
 fi
+# Create parent directories if needed
+mkdir -p "$(dirname "$TARGET_DIR")"
+
 # Name of agent in template, to be replaced
 NAME_TEMPLATE="gptme-agent"
 
