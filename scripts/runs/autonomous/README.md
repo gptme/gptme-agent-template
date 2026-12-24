@@ -131,24 +131,24 @@ gptme-agent install                       # every 30 minutes
 gptme-agent install --schedule "*:00"     # or: every hour
 ```
 
-**Claude Code:** run `gptme-agent install` as above, then let the service start
-the other launcher:
+**Claude Code:** first tell the service to start the other launcher, then
+install. In this order, because `install` can start the first run right away:
 
 ```bash
-# from your workspace; if you installed with --name, use that name
-unit="gptme-agent-$(basename "$PWD").service"
+# from your workspace; if you install with --name, use that name
+unit="gptme-agent-$(basename "$(pwd -P)").service"
 mkdir -p ~/.config/systemd/user/"$unit.d"
 cat > ~/.config/systemd/user/"$unit.d"/claude-code.conf <<EOF
 [Service]
 ExecStart=
-ExecStart="$PWD/scripts/runs/autonomous/autonomous-run-cc.sh"
+ExecStart="$(pwd -P)/scripts/runs/autonomous/autonomous-run-cc.sh"
 TimeoutStartSec=3600
 EOF
-systemctl --user daemon-reload
+gptme-agent install
 ```
 
 If `claude` or `node` lives outside `~/.local/bin` and `/usr/bin` (nvm, for
-example), add its directory to the same file:
+example), add its directory to the same file before you install:
 `Environment="PATH=/path/to/node/bin:/usr/local/bin:/usr/bin:/bin"`.
 
 Then start one run now and look at it:
