@@ -191,6 +191,7 @@ fi
 SYSPROMPT_FILE=""
 OWN_AUTONOMOUS_LOCK=0
 SESSION_RUNNING=0
+ROUND_WRITTEN=0
 # PREV remembers each pre-launch count, so a session that handled nothing can
 # put the counters back.
 declare -A PREV=()
@@ -204,11 +205,19 @@ restore_attempts() {
         fi
     done
 }
+# When no session ran, the message whose turn it was keeps it.
+restore_round() {
+    [ "$ROUND_WRITTEN" -eq 1 ] && printf '%s\n' "${ROUND[@]}" >"$STATE_DIR/one-at-a-time"
+    return 0
+}
 # shellcheck disable=SC2317  # called by the EXIT trap
 cleanup() {
     [ -n "$SYSPROMPT_FILE" ] && rm -f "$SYSPROMPT_FILE"
     # Stopped mid-session (systemctl stop, shutdown).
-    [ "$SESSION_RUNNING" -eq 1 ] && restore_attempts
+    if [ "$SESSION_RUNNING" -eq 1 ]; then
+        restore_attempts
+        restore_round
+    fi
     # Clear only a PID this run wrote, and truncate rather than delete, as
     # autonomous-run-cc.sh does. Exiting closes fd 8 and releases the flock.
     if [ "$OWN_AUTONOMOUS_LOCK" -eq 1 ] && [ "$(cat "$AUTONOMOUS_LOCKFILE" 2>/dev/null)" = "$$" ]; then
@@ -263,6 +272,7 @@ done
 
 if [ -f "$STATE_DIR/one-at-a-time" ]; then
     printf '%s\n' "${ROUND[@]:1}" >"$STATE_DIR/one-at-a-time"
+    ROUND_WRITTEN=1
 fi
 
 # --- Launch ----------------------------------------------------------------
@@ -330,6 +340,7 @@ case "$EXIT_CODE" in
         # 126/127: the shim cannot run $CLAUDE_BIN (not executable / not found).
         # Free to retry, so no backoff: a repaired install works at once.
         restore_attempts
+        restore_round
         log "ERROR: could not start '$CLAUDE_BIN' (exit: $EXIT_CODE); no session ran and attempt counters restored"
         exit "$EXIT_CODE"
         ;;

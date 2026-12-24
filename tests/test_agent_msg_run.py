@@ -415,6 +415,34 @@ def test_stopped_session_leaves_attempts_unchanged(tmp_path: Path) -> None:
     assert not (tmp_path / "state" / "attempts" / MSG).exists()
 
 
+@pytest.mark.parametrize("how", ["claude missing", "stopped"])
+def test_turn_is_kept_when_no_session_ran(tmp_path: Path, how: str) -> None:
+    first, *rest = [f"20261117-12000{i}-000001-erik-Hello.md" for i in range(3)]
+    w = _workspace(tmp_path, [first, *rest])
+    marker = tmp_path / "state" / "one-at-a-time"
+    marker.parent.mkdir()
+    marker.write_text("")
+    if how == "claude missing":
+        w["env"]["CLAUDE_BIN"] = str(tmp_path / "no-such-claude")
+        assert _run(w).returncode == 127
+    else:
+        ready = tmp_path / "ready"
+        _exe(tmp_path / "claude", f"touch '{ready}'; exec sleep 5\n")
+        run = subprocess.Popen(
+            ["bash", str(w["script"])],
+            env=w["env"],
+            stdout=subprocess.DEVNULL,
+            start_new_session=True,
+        )
+        for _ in range(100):
+            if ready.exists():
+                break
+            time.sleep(0.1)
+        run.terminate()
+        assert run.wait(timeout=15) != 0
+    assert marker.read_text().split() == [first, *rest]
+
+
 def _quota_gate(tmp_path: Path, allow: bool) -> Path:
     gate = tmp_path / "quota-gate.sh"
     gate.write_text(
