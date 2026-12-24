@@ -360,6 +360,31 @@ def test_no_pull_without_an_upstream(tmp_path: Path) -> None:
     assert marker.exists()
 
 
+def test_remote_without_an_upstream_warns(tmp_path: Path) -> None:
+    """`git push origin master` without -u leaves a remote but no upstream."""
+    _setup_workspace(tmp_path)
+    (tmp_path / "bin" / "git").unlink()  # this test needs real git
+    subprocess.run(["git", "init", "-q", "-b", "master", str(tmp_path)], check=True)
+    subprocess.run(
+        [
+            "git",
+            "-C",
+            str(tmp_path),
+            "remote",
+            "add",
+            "origin",
+            str(tmp_path / "nowhere.git"),
+        ],
+        check=True,
+    )
+
+    result = _run(tmp_path, {"FORCE_SESSION": "1"})
+
+    assert result.returncode == 0, result.stdout + result.stderr
+    assert "WARNING: this branch has no upstream" in result.stdout
+    assert "git branch -u origin/master" in result.stdout
+
+
 def test_pull_conflict_does_not_leave_unmerged_files(tmp_path: Path) -> None:
     """With pull configured to merge, a conflicting `git pull` must not leave
     unmerged files behind for every later pull and commit to trip on."""

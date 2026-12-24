@@ -175,7 +175,12 @@ if git_op_in_progress; then
     log "ERROR: a merge, rebase, cherry-pick or revert is already in progress, resolve it before the next run"
     exit 1
 elif ! has_upstream; then
-    log "This branch has no upstream, nothing to pull"
+    if [ -n "$(git remote)" ]; then
+        # A remote without an upstream is a setup mistake (a push without -u): say so.
+        log "WARNING: this branch has no upstream, so nothing is pulled. Set it: git branch -u $(git remote | head -n 1)/$(git symbolic-ref --short -q HEAD)"
+    else
+        log "This branch has no upstream, nothing to pull"
+    fi
 elif ! git pull; then
     log "WARNING: Git pull failed, continuing with current state"
     # A conflicting pull (merge or pull.rebase) would leave unmerged files that
