@@ -223,9 +223,15 @@ git_op_in_progress() {
     done
     return 1
 }
+# What `git pull` needs. A workspace fresh from `gptme-agent create` has no remote.
+has_upstream() {
+    git config --get "branch.$(git symbolic-ref --short -q HEAD).merge" >/dev/null
+}
 if git_op_in_progress; then
     log "ERROR: a merge, rebase, cherry-pick or revert is already in progress — resolve it before the next run"
     exit 1
+elif ! has_upstream; then
+    log "This branch has no upstream, nothing to pull"
 else
     log "Pulling latest changes..."
     PULLING=1

@@ -383,6 +383,30 @@ def _diverged_repo(tmp_path: Path, *, local_commit: bool) -> str:
     return _git(tmp_path, "rev-parse", "HEAD", cwd=other).strip()
 
 
+def test_no_pull_without_an_upstream(tmp_path: Path) -> None:
+    """A workspace fresh from `gptme-agent create` has no remote."""
+    _diverged_repo(tmp_path, local_commit=True)
+    _git(tmp_path, "remote", "remove", "origin")
+
+    result = _run_result(tmp_path, {"FORCE_SESSION": "1"})
+
+    assert result.returncode == 0, result.stdout + result.stderr
+    assert "no upstream, nothing to pull" in result.stdout
+    assert "tracking information" not in result.stdout + result.stderr
+    assert "WARN: git pull failed" not in result.stdout
+
+
+def test_upstream_that_was_never_fetched_is_pulled(tmp_path: Path) -> None:
+    upstream = _diverged_repo(tmp_path, local_commit=True)
+    _git(tmp_path, "reset", "-q", "--hard", "HEAD~1")
+    _git(tmp_path, "update-ref", "-d", "refs/remotes/origin/master")
+
+    result = _run_result(tmp_path, {"FORCE_SESSION": "1"})
+
+    assert result.returncode == 0, result.stdout + result.stderr
+    assert _git(tmp_path, "rev-parse", "HEAD").strip() == upstream
+
+
 def test_pull_conflict_does_not_leave_repo_mid_rebase(tmp_path: Path) -> None:
     """A conflicting `git pull --rebase` must not wedge the workspace: every
     later run's pull and the session's commits would fail on unmerged files."""
