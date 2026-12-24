@@ -156,18 +156,19 @@ cd "$WORKSPACE"
 REPO_DIR="$(git rev-parse --show-toplevel)"
 SCRIPT_DIR="$REPO_DIR/scripts"
 export PATH="$REPO_DIR/scripts:$PATH"
-# A merge or rebase someone else started (maybe with a staged resolution) is
-# left untouched: pulling would fail and the abort below would discard it.
+# A merge, rebase, cherry-pick or revert someone else started (maybe with a staged
+# resolution) is left untouched: pulling would fail, the abort below would discard
+# it, and git refuses the session's path-scoped commits until it is finished.
 git_op_in_progress() {
     local path
-    for path in rebase-merge rebase-apply MERGE_HEAD; do
+    for path in rebase-merge rebase-apply MERGE_HEAD CHERRY_PICK_HEAD REVERT_HEAD sequencer; do
         path="$(git rev-parse --git-path "$path" 2>/dev/null)"
         [ -n "$path" ] && [ -e "$path" ] && return 0
     done
     return 1
 }
 if git_op_in_progress; then
-    log "ERROR: a merge or rebase is already in progress, resolve it before the next run"
+    log "ERROR: a merge, rebase, cherry-pick or revert is already in progress, resolve it before the next run"
     exit 1
 elif ! git pull; then
     log "WARNING: Git pull failed, continuing with current state"
@@ -264,11 +265,11 @@ Focus on EXECUTION over planning. Three-step workflow optimized for doing work:
 ## Critical File Operations
 
 **Always use ABSOLUTE PATHS** for workspace files:
-- Correct: \`$WORKSPACE/journal/2025-10-19-topic.md\`
-- Wrong: \`journal/2025-10-19-topic.md\` (breaks when cwd changes)
+- Correct: \`$WORKSPACE/journal/2025-10-19/topic.md\`
+- Wrong: \`journal/2025-10-19/topic.md\` (breaks when cwd changes)
 
 **Journal Location**:
-- Create in workspace: \`$WORKSPACE/journal/YYYY-MM-DD-topic.md\`
+- Create in workspace: \`$WORKSPACE/journal/YYYY-MM-DD/topic.md\`
 - NEW topics = NEW files with descriptive names
 - NEVER create journal/ in external repos
 
