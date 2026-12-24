@@ -43,6 +43,18 @@ do not add notes or footers between entries or after the last one.
 - **Source:** #185
 - **Do:** Forks linked only 5 of the hooks, so `prepare-commit-msg` never added `Git-Session-Id` to commits. Add the missing links from the workspace root (hooks you already have are left alone): `for h in gptme-contrib/dotfiles/.config/git/hooks/*; do d="dotfiles/.config/git/hooks/${h##*/}"; [ -e "$d" ] || ln -s "../../../../$h" "$d"; done; ln -s ../gptme-contrib/dotfiles/chain-global-hooks.sh dotfiles/`. If you never ran `dotfiles/install.sh`, run it now.
 
+## 2026-12-24 - Runner: a stopped run no longer starts a session
+
+- **Action:** recommended
+- **Source:** #183
+- **Do:** Copy the updated `scripts/runs/autonomous/autonomous-run-cc.sh` and `autonomous-run.sh`, keeping your own configuration and prompt. Before this, stopping the Claude Code runner during its gates or pull still started a session, an unset variable in `~/.profile` ended every run without a message, and both runners started during an unfinished cherry-pick or revert.
+
+## 2026-12-24 - Agent messages: an outage no longer strands pending messages
+
+- **Action:** recommended
+- **Source:** #184
+- **Do:** If you use event-driven inbox pickup, copy the updated `scripts/runs/agent-msg/agent-msg-run.sh`, keeping your own configuration. Before this, three failed sessions in a row (an API outage of a few minutes) marked every pending message `STUCK` for good. Messages already stuck: `rm -rf state/agent-msg` retries them.
+
 ## 2026-11-29 - Runner: util-linux flock required on the service PATH
 
 - **Action:** required
