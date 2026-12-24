@@ -4,8 +4,11 @@ from __future__ import annotations
 
 import os
 import re
+import shutil
 import subprocess
 from pathlib import Path
+
+import pytest
 
 SCRIPT = Path(__file__).resolve().parents[1] / "scripts" / "setup-memory.sh"
 
@@ -177,3 +180,68 @@ def test_own_memory_link_to_other_disk_is_repointed(tmp_path: Path) -> None:
     result = _run(workspace, claude_home, memory_dir="memory")
     assert result.returncode == 0, result.stderr
     assert bridge.resolve() == (workspace / "memory").resolve()
+
+
+@pytest.mark.parametrize("locale", ["C", "C.UTF-8", "en_US.UTF-8"])
+def test_bridge_dir_for_non_ascii_path(tmp_path: Path, locale: str) -> None:
+    """Claude Code replaces each UTF-16 code unit, whatever the locale (observed:
+    "Zoë-🤖_x" -> "Zo-----x", so one dash for "ë" and two for the emoji)."""
+    workspace = tmp_path / "Zoë-🤖_x"
+    workspace.mkdir()
+    claude_home = tmp_path / ".claude"
+    claude_home.mkdir()
+    result = subprocess.run(
+        ["bash", str(SCRIPT)],
+        capture_output=True,
+        env={
+            **os.environ,
+            "LC_ALL": locale,
+            "WORKSPACE": str(workspace),
+            "CLAUDE_HOME": str(claude_home),
+            "MEMORY_DIR": "memory",
+        },
+        timeout=60,
+        check=False,
+    )
+    assert result.returncode == 0, result.stderr
+    parent = re.sub(r"[^A-Za-z0-9]", "-", str(tmp_path))
+    assert [p.name for p in (claude_home / "projects").iterdir()] == [
+        f"{parent}-Zo-----x"
+    ]
+
+
+def test_symlinked_workspace_path_uses_the_physical_path(tmp_path: Path) -> None:
+    """Claude Code names the project dir after the resolved path."""
+    workspace = tmp_path / "real"
+    workspace.mkdir()
+    link = tmp_path / "link"
+    link.symlink_to(workspace)
+    claude_home = tmp_path / ".claude"
+    claude_home.mkdir()
+    result = _run(link, claude_home)
+    assert result.returncode == 0, result.stderr
+    assert _bridge(workspace, claude_home).is_symlink()
+    assert not _bridge(link, claude_home).exists()
+
+
+def test_default_workspace_is_the_scripts_own(tmp_path: Path) -> None:
+    """Run by path from another project, the script must not touch that project."""
+    agent, other = tmp_path / "agent", tmp_path / "other"
+    (agent / "scripts").mkdir(parents=True)
+    other.mkdir()
+    script = shutil.copy2(SCRIPT, agent / "scripts")
+    claude_home = tmp_path / ".claude"
+    claude_home.mkdir()
+    env = {k: v for k, v in os.environ.items() if k not in ("WORKSPACE", "MEMORY_DIR")}
+    result = subprocess.run(
+        ["bash", str(script)],
+        cwd=other,
+        capture_output=True,
+        text=True,
+        env={**env, "CLAUDE_HOME": str(claude_home)},
+        timeout=60,
+        check=False,
+    )
+    assert result.returncode == 0, result.stderr
+    assert not (other / "memory").exists()
+    assert _bridge(agent, claude_home).resolve() == (agent / "memory").resolve()

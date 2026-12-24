@@ -51,7 +51,7 @@ Before forking or using this template, ensure you have the required dependencies
 |------------|---------|--------------|
 | `git` | Version control | Package manager |
 | `python3` | Python 3.11.5+ runtime (required by gptme) | Package manager |
-| `pipx` | Python CLI tool installer | `python3 -m pip install --user pipx` |
+| `pipx` | Python CLI tool installer | `apt/brew/dnf install pipx` |
 | `uv` | Fast Python package manager | `curl -LsSf https://astral.sh/uv/install.sh \| sh` |
 | `gptme` | Agent framework | `pipx install gptme` |
 
