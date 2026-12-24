@@ -124,52 +124,47 @@ On a host without one, such as a gptme.ai managed instance (no `systemctl`,
 `cron` or `at`), run the launcher in a `tmux` loop instead: see [Hosts without
 an init system](../../../docs/operating-an-agent.md#hosts-without-an-init-system).
 
-<!--template-->
-For the gptme backend, `gptme-agent install` generates service/timer files. It
-still requires the launcher configuration and manual test above.
-<!--/template-->
-For a custom service or Claude Code, copy the shipped systemd examples. They live
-under `dotfiles/.config/systemd/user/` in the **template repository's checkout**:
-workspaces created by `scripts/fork.sh` <!--template-->(which `gptme-agent create` runs)<!--/template-->
-only get Git hook links under `dotfiles/`, not these examples. Run the copy
-commands from the root of a clone of the template, then point the copied units at
-your new workspace (do not install both alternatives under the same destination):
+**gptme:** from your workspace, run
 
 ```bash
-mkdir -p ~/.config/systemd/user
-
-# Choose ONE backend. Both use the same destination service name so the
-# timer's default target is unambiguous.
-cp dotfiles/.config/systemd/user/agent-autonomous.service.example \
-  ~/.config/systemd/user/agent-autonomous.service
-# For Claude Code, use this instead of the preceding cp:
-# cp dotfiles/.config/systemd/user/agent-autonomous-cc.service.example \
-#   ~/.config/systemd/user/agent-autonomous.service
-
-cp dotfiles/.config/systemd/user/agent-autonomous.timer.example \
-  ~/.config/systemd/user/agent-autonomous.timer
+gptme-agent install                       # every 30 minutes
+gptme-agent install --schedule "*:00"     # or: every hour
 ```
 
-Before enabling, edit the copied files: replace all workspace paths with your
-new workspace's absolute path, review `OnCalendar` and restart behavior, and
-include your Node installation in `PATH` for Claude Code. The timer example currently has `Requires=agent-autonomous.service`:
-remove that dependency if enabling the timer should wait until the calendar
-instead of immediately starting a service. Set `Unit=agent-autonomous.service`
-in its `[Timer]` section explicitly.
-
-<!--template-->
-Known scheduling-example defects are tracked in
-[gptme/gptme-agent-template#137](https://github.com/gptme/gptme-agent-template/issues/137).
-<!--/template-->
-
-After reviewing those settings:
+**Claude Code:** first tell the service to start the other launcher, then
+install. In this order, because `install` can start the first run right away:
 
 ```bash
-systemd-analyze --user verify ~/.config/systemd/user/agent-autonomous.service \
-  ~/.config/systemd/user/agent-autonomous.timer
-systemctl --user daemon-reload
-systemctl --user enable --now agent-autonomous.timer
+# from your workspace; if you install with --name, use that name
+unit="gptme-agent-$(basename "$(pwd -P)").service"
+mkdir -p ~/.config/systemd/user/"$unit.d"
+cat > ~/.config/systemd/user/"$unit.d"/claude-code.conf <<EOF
+[Service]
+ExecStart=
+ExecStart="$(pwd -P)/scripts/runs/autonomous/autonomous-run-cc.sh"
+TimeoutStartSec=3600
+EOF
+gptme-agent install
 ```
+
+If `claude` or `node` lives outside `~/.local/bin` and `/usr/bin` (nvm, for
+example), add its directory to the same file before you install:
+`Environment="PATH=/path/to/node/bin:/usr/local/bin:/usr/bin:/bin"`.
+
+Then start one run now and look at it:
+
+```bash
+gptme-agent run my-agent      # the name of your workspace directory
+gptme-agent logs my-agent
+gptme-agent stop my-agent     # pause the schedule
+```
+
+On a server you only visit over SSH, the timer stops when you log out;
+`loginctl enable-linger` keeps it running.
+
+**A unit file of your own:** the template repository has examples under
+`dotfiles/.config/systemd/user/`. Workspaces made from it don't contain them.
+Replace the paths, and set `Unit=` in the timer to the name of your service.
 
 This section covers Linux systemd only. The CLI also offers launchd installation,
 but the shell launchers contain GNU-tool/Bash-version assumptions; do not assume
@@ -247,17 +242,12 @@ Keep documentation brief (2-5 minutes max).
 
 ## Monitoring
 
-View logs with systemd (for a `tmux` loop, read its log file and heartbeat
-instead; see [Hosts without an init system](../../../docs/operating-an-agent.md#hosts-without-an-init-system)):
+Use the name of your workspace directory (for a `tmux` loop, read its log file
+and heartbeat instead; see [Hosts without an init system](../../../docs/operating-an-agent.md#hosts-without-an-init-system)):
 ```bash
-# Check timer status
-systemctl --user status agent-autonomous.timer
-
-# View recent logs
-journalctl --user -u agent-autonomous.service --since "1 hour ago"
-
-# Follow live logs
-journalctl --user -u agent-autonomous.service -f
+gptme-agent status my-agent     # is it scheduled, and how did the last run end
+gptme-agent logs my-agent       # recent output
+gptme-agent logs my-agent -f    # follow a run
 ```
 
 ## Customization Tips

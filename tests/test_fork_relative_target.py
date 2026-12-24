@@ -101,6 +101,20 @@ def test_relative_target_wires_memory_bridge(tmp_path: Path) -> None:
     assert bridge.resolve() == (target / "memory").resolve()
 
 
+def test_gptme_agent_command_keeps_its_name(tmp_path: Path) -> None:
+    """The agent's name replaces "gptme-agent", but not where that is the CLI or
+    the systemd unit it installs: "Rover install" is no command."""
+    env = _fork_env(tmp_path)
+    result = _fork(tmp_path, env, "./rover", "Rover")
+    assert result.returncode == 0, result.stdout + result.stderr
+    target = tmp_path / "work" / "rover"
+    readme = (target / "scripts/runs/autonomous/README.md").read_text()
+    assert "\ngptme-agent install " in readme
+    assert 'unit="gptme-agent-$(basename "$(pwd -P)").service"' in readme
+    assert "Rover" not in readme
+    assert (target / "ABOUT.md").read_text().startswith("# About Rover\n")
+
+
 def test_agent_name_with_perl_metacharacters_is_literal(tmp_path: Path) -> None:
     """The agent name was spliced into a perl s/// replacement: "/" aborted the
     fork and "@x" interpolated as an empty array, truncating the name."""

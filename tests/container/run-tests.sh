@@ -102,12 +102,10 @@ else
     log_fail "Agent name not found in gptme.toml"
 fi
 
-# Test 5: No "gptme-agent" CLI tool references leaked into forked content
-# The fork should replace "gptme-agent" as the agent name but NOT include
-# references to the gptme-agent CLI tool (those are template-only)
-log_test "No gptme-agent CLI tool references in forked workspace"
-# Check non-submodule, non-git files for "gptme-agent" (should be zero)
-leaked_refs=$(grep -r "gptme-agent" --include="*.md" --include="*.toml" . 2>/dev/null | grep -v ".git/" | grep -v "gptme-contrib/" | grep -v "knowledge/agent-forking.md" | grep -v "knowledge/forking-workspace.md" || true)
+# Test 5: "gptme-agent" is not left behind as the agent's name
+# The gptme-agent command and its units keep their name (same pattern as in fork.sh)
+log_test "gptme-agent is not left as the agent's name in forked workspace"
+leaked_refs=$(grep -rP 'gptme-agent(?!-\$| (?:create|install|uninstall|start|stop|restart|run|status|logs|list|scan|doctor)\b)' --include="*.md" --include="*.toml" . 2>/dev/null | grep -v ".git/" | grep -v "gptme-contrib/" | grep -v "knowledge/agent-forking.md" | grep -v "knowledge/forking-workspace.md" || true)
 if [[ -z "$leaked_refs" ]]; then
     log_pass "No gptme-agent references leaked into forked content"
 else

@@ -8,7 +8,7 @@
 # 1. Install Claude Code: npm install -g @anthropic-ai/claude-code
 # 2. Authenticate: claude /login (requires browser for OAuth)
 # 3. Check AGENT_NAME (filled in by scripts/fork.sh) and MODEL below
-# 4. Set up systemd timer (see dotfiles/.config/systemd/user/)
+# 4. Run it on a schedule: see README.md in this directory
 #
 # Usage:
 #   ./scripts/runs/autonomous/autonomous-run-cc.sh
@@ -39,8 +39,10 @@ if [ -f ~/.profile ]; then
     source ~/.profile 2>/dev/null || true
 fi
 
-# Ensure scripts/ is on PATH after profile sourcing so it survives any profile PATH reset
-export PATH="$WORKSPACE/scripts:$PATH"
+# Ensure scripts/ is on PATH after profile sourcing so it survives any profile PATH reset.
+# ~/.local/bin holds gptme (pipx) and claude; a systemd service starts without it,
+# and not every distribution adds it in ~/.profile.
+export PATH="$WORKSPACE/scripts:$PATH:$HOME/.local/bin"
 
 # Pin the session store to this workspace so the post-session Stop hook and any
 # bare `gptme-sessions` CLI call resolve to the same place (state/sessions),
