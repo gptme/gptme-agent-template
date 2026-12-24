@@ -18,8 +18,11 @@ import pytest
 
 SCRIPTS = Path(__file__).resolve().parents[1] / "scripts"
 
-# A caller's MEMORY_DIR would move the memory these tests look for.
-_ENV = {k: v for k, v in os.environ.items() if k != "MEMORY_DIR"}
+# A caller's MEMORY_DIR would move the memory these tests look for, and the others
+# the directory that uv and pipx install to.
+_UNSET = {"MEMORY_DIR", "UV_INSTALL_DIR", "UV_TOOL_BIN_DIR", "XDG_BIN_HOME"}
+_UNSET |= {"XDG_DATA_HOME", "PIPX_BIN_DIR"}
+_ENV = {k: v for k, v in os.environ.items() if k not in _UNSET}
 
 
 def _agent(tmp_path: Path) -> Path:
@@ -128,34 +131,47 @@ def test_missing_recommended_tool_does_not_abort(tmp_path: Path) -> None:
     assert "Missing" in result.stdout and "tree" in result.stdout.split("Missing")[-1]
 
 
-def test_failing_install_step_does_not_stop_the_others(tmp_path: Path) -> None:
+@pytest.mark.parametrize(
+    ("bin_vars", "uv_dir", "tool_dir"),
+    [
+        ({}, ".local/bin", ".local/bin"),
+        ({"XDG_BIN_HOME": "bin"}, "bin", "bin"),
+        ({"XDG_DATA_HOME": "xdg/share"}, "xdg/share/../bin", "xdg/share/../bin"),
+        ({"UV_INSTALL_DIR": "a", "UV_TOOL_BIN_DIR": "b"}, "a", "b"),
+    ],
+)
+def test_failing_install_step_does_not_stop_the_others(
+    tmp_path: Path, bin_vars: dict[str, str], uv_dir: str, tool_dir: str
+) -> None:
     """pip refuses to install pipx (PEP 668, stock Debian/Ubuntu). The run must go
-    on, and use the uv it just installed, which is not on the caller's PATH."""
+    on, and use the uv it just installed, which is not on the caller's PATH, also
+    where the environment sends uv to another directory."""
     home = tmp_path / "home"
     home.mkdir()
+    for name in {*bin_vars.values(), uv_dir, tool_dir}:
+        (home / name).mkdir(parents=True, exist_ok=True)
     path = _path_without(
         tmp_path,
         {"pipx", "uv", "gptme", "gptme-sessions", "prek", "pre-commit"}
         | {"python3", "curl"},
     )
-    uv = """#!/bin/sh
+    uv = f"""#!/bin/sh
 [ "$1 $2" = "tool install" ] || exit 0
 echo "$3" >> "$HOME/uv-installed"
-printf '#!/bin/sh\\n' > "$HOME/.local/bin/${3%%[*}"
-chmod +x "$HOME/.local/bin/${3%%[*}"
+printf '#!/bin/sh\\n' > "$HOME/{tool_dir}/${{3%%[*}}"
+chmod +x "$HOME/{tool_dir}/${{3%%[*}}"
 """
     stubs = {
         "python3": f"""#!/bin/sh
 [ "$1 $2" = "-m pip" ] && {{ echo "error: externally-managed-environment" >&2; exit 1; }}
 exec "{sys.executable}" "$@"
 """,
-        # What `curl ... | sh` runs: an installer that puts uv in ~/.local/bin.
+        # What `curl ... | sh` runs: an installer that puts uv in uv_dir.
         "curl": f"""#!/bin/sh
 cat <<'INSTALLER'
-mkdir -p "$HOME/.local/bin"
-cat > "$HOME/.local/bin/uv" <<'UV'
+cat > "$HOME/{uv_dir}/uv" <<'UV'
 {uv}UV
-chmod +x "$HOME/.local/bin/uv"
+chmod +x "$HOME/{uv_dir}/uv"
 INSTALLER
 """,
     }
@@ -172,6 +188,7 @@ INSTALLER
             "PATH": path,
             "HOME": str(home),
             "CLAUDE_HOME": str(home / ".claude"),
+            **{var: str(home / name) for var, name in bin_vars.items()},
         },
         timeout=120,
         check=False,
