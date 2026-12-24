@@ -651,6 +651,24 @@ def test_stop_before_the_session_ends_the_run(
     assert _lockfile(tmp_path).read_text() == "", "lock still names the stopped run"
 
 
+@pytest.mark.parametrize(
+    "sig", [signal.SIGTERM, signal.SIGINT, signal.SIGHUP], ids=lambda s: s.name
+)
+def test_stop_before_the_session_keeps_its_signal_when_nothing_reads(
+    tmp_path: Path, sig: signal.Signals
+) -> None:
+    """With `tee` gone, the stop message must not turn the exit into SIGPIPE."""
+    _setup_workspace(tmp_path)
+    ready = tmp_path / "ready"
+    (tmp_path / "scripts" / "build-system-prompt.sh").write_text(
+        f"#!/bin/bash\ntouch '{ready}'; sleep 5\n"
+    )
+
+    code, _ = _stop_run_when(tmp_path, ready, sig, close_output=True)
+
+    assert code == -sig
+
+
 def test_stop_as_the_gate_finishes_is_not_counted(tmp_path: Path) -> None:
     """`kill <runner>` reaches only the runner: the gate completes and notes the
     run before the runner acts on the signal."""

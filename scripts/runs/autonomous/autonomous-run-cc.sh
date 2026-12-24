@@ -128,9 +128,7 @@ stop_run() {
     STOP_STATUS=$((128 + $2))
     # An unfinished rebase would make every later run refuse to start.
     [ "$PULLING" = 0 ] || git rebase --abort 2>/dev/null || true
-    # Last, and allowed to fail: under set -e a write to a closed pipe (Ctrl-C on
-    # `... | tee`) or a hung-up terminal (EIO) would end the handler here.
-    log "Stopped by SIG$1 before the session started" 2>/dev/null || true
+    log "Stopped by SIG$1 before the session started"
     trap - "$1"
     kill -s "$1" $$
 }
@@ -139,6 +137,11 @@ trap release_lock EXIT
 trap 'stop_run HUP 1' HUP
 trap 'stop_run INT 2' INT
 trap 'stop_run TERM 15' TERM
+# Ctrl-C on `... | tee` kills `tee` too, and the next write (ours, or bash's own
+# "Terminated" notice) hits the closed pipe: catch SIGPIPE so that it fails
+# instead of killing the script. A caught signal, unlike an ignored one, is reset
+# in the session.
+trap ':' PIPE
 acquire_lock
 
 log "=== $AGENT_NAME autonomous run starting (backend: claude-code, model: $MODEL) ==="
@@ -408,10 +411,6 @@ note_stop() { SESSION_STOP="$1 $2"; }
 trap 'note_stop HUP 1' HUP
 trap 'note_stop INT 2' INT
 trap 'note_stop TERM 15' TERM
-# Ctrl-C on `... | tee` kills `tee` too, and bash's own "Terminated" notice then
-# hits the closed pipe: catch SIGPIPE so that the write fails instead of killing
-# the script. A caught signal, unlike an ignored one, is reset in the session.
-trap ':' PIPE
 EXIT_CODE=0
 timeout "$SCRIPT_TIMEOUT" bash -c 'exec 8>&- "$@"' _ claude -p \
     --dangerously-skip-permissions \
