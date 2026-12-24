@@ -37,6 +37,12 @@ do not add notes or footers between entries or after the last one.
 
 ## Entries
 
+## 2026-12-24 - Git hooks: link all of gptme-contrib's hooks
+
+- **Action:** recommended
+- **Source:** #185
+- **Do:** Forks linked only 5 of the hooks, so `prepare-commit-msg` never added `Git-Session-Id` to commits. Add the missing links from the workspace root (hooks you already have are left alone): `for h in gptme-contrib/dotfiles/.config/git/hooks/*; do d="dotfiles/.config/git/hooks/${h##*/}"; [ -e "$d" ] || ln -s "../../../../$h" "$d"; done; ln -s ../gptme-contrib/dotfiles/chain-global-hooks.sh dotfiles/`. If you never ran `dotfiles/install.sh`, run it now.
+
 ## 2026-11-29 - Runner: util-linux flock required on the service PATH
 
 - **Action:** required

@@ -13,7 +13,9 @@ from pathlib import Path
 
 import pytest
 
-FORK = Path(__file__).resolve().parents[1] / "scripts" / "fork.sh"
+TEMPLATE = Path(__file__).resolve().parents[1]
+FORK = TEMPLATE / "scripts" / "fork.sh"
+HOOKS = Path("dotfiles/.config/git/hooks")
 
 
 def _git(*args: str, cwd: Path, env: dict[str, str]) -> str:
@@ -54,6 +56,12 @@ def _fork_env(tmp_path: Path) -> dict[str, str]:
     env.pop("WORKSPACE", None)
     _git("init", "-q", cwd=stub, env=env)
     (stub / "README.md").write_text("stub\n")
+    hooks = stub / HOOKS
+    hooks.mkdir(parents=True)
+    for hook in ("pre-commit", "prepare-commit-msg", "a-future-hook"):
+        (hooks / hook).write_text("#!/bin/sh\nexit 0\n")
+    for script in ("install.sh", "README.md", "chain-global-hooks.sh"):
+        (stub / "dotfiles" / script).write_text("stub\n")
     _git("add", ".", cwd=stub, env=env)
     _git("commit", "-qm", "stub", cwd=stub, env=env)
     return env
@@ -173,3 +181,39 @@ def test_fork_gptodo_ignores_callers_tasks_dir(tmp_path: Path) -> None:
     result = _fork(tmp_path, env, "./rover", "Rover")
     assert result.returncode == 0, result.stdout + result.stderr
     assert Path(seen.read_text()).resolve() == (tmp_path / "work/rover/tasks").resolve()
+
+
+def test_fork_links_every_contrib_hook(tmp_path: Path) -> None:
+    """A hook without a link never runs, and nothing says so."""
+    env = _fork_env(tmp_path)
+    result = _fork(tmp_path, env, "./rover", "Rover")
+    assert result.returncode == 0, result.stdout + result.stderr
+    target = tmp_path / "work" / "rover"
+    linked = {p.name: p for p in (target / HOOKS).iterdir()}
+    assert set(linked) == {"pre-commit", "prepare-commit-msg", "a-future-hook"}
+    for name, link in linked.items():
+        assert link.is_symlink()
+        assert link.resolve() == (target / "gptme-contrib" / HOOKS / name).resolve()
+        assert link.exists(), f"dangling link for {name}"
+    assert (target / "dotfiles" / "chain-global-hooks.sh").exists()
+
+
+def test_template_links_every_contrib_hook() -> None:
+    """The template's own links are committed, so a submodule bump can miss one."""
+    contrib = TEMPLATE / "gptme-contrib" / HOOKS
+    if not contrib.is_dir():
+        pytest.skip("gptme-contrib is not checked out")
+    assert {p.name for p in (TEMPLATE / HOOKS).iterdir()} == {
+        p.name for p in contrib.iterdir()
+    }
+
+
+@pytest.mark.parametrize("option", ["--no-dotfiles", "--minimal", "-h"])
+def test_option_after_the_target_is_not_the_agent_name(
+    tmp_path: Path, option: str
+) -> None:
+    env = _fork_env(tmp_path)
+    result = _fork(tmp_path, env, "./rover", option)
+    assert result.returncode == 1, result.stdout + result.stderr
+    assert "options go before the target" in result.stderr
+    assert not (tmp_path / "work" / "rover").exists()

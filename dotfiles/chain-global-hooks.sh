@@ -1,0 +1,1 @@
+../gptme-contrib/dotfiles/chain-global-hooks.sh
