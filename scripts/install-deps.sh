@@ -91,6 +91,10 @@ if $INSTALL_MODE; then
     # Tools installed below land here; later steps in this run need them. pip's own
     # user directory differs on macOS (~/Library/Python/3.X/bin).
     PATH="$PATH:$HOME/.local/bin:$(python3 -m site --user-base 2> /dev/null || true)/bin"
+    # Where uv and pipx install to instead, when these are set.
+    PATH="$PATH${UV_INSTALL_DIR:+:$UV_INSTALL_DIR}${UV_TOOL_BIN_DIR:+:$UV_TOOL_BIN_DIR}"
+    PATH="$PATH${XDG_BIN_HOME:+:$XDG_BIN_HOME}${XDG_DATA_HOME:+:$XDG_DATA_HOME/../bin}"
+    PATH="$PATH${PIPX_BIN_DIR:+:$PIPX_BIN_DIR}"
 fi
 
 echo -e "${BLUE}Detected OS:${NC} $OS"
