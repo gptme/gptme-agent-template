@@ -141,9 +141,6 @@ if [[ "$TARGET_DIR" != /* ]] && [[ "$TARGET_DIR" != ./* ]] && [[ "$TARGET_DIR" !
     TARGET_DIR="$(realpath .)/${TARGET_DIR}"
 fi
 
-# Create parent directories if needed
-mkdir -p "$(dirname "$TARGET_DIR")"
-
 # If a name is provided, use it
 # Else, extract agent name from the last directory component, whether it has -agent suffix or not
 NEW_AGENT="${2:-$(basename "$TARGET_DIR" | sed 's/-agent$//')}"
@@ -154,6 +151,20 @@ if [[ -z "$NEW_AGENT" ]] || [[ "$NEW_AGENT" == *[\\\"[:cntrl:]]* ]]; then
     echo "Error: invalid agent name '$NEW_AGENT': must be non-empty and must not contain a backslash, a double quote, or control characters" >&2
     exit 1
 fi
+# Options are only read before the target, so one after it ends up here.
+# Without a second argument the name came from the directory, not an option.
+if [[ "$NEW_AGENT" == -* ]]; then
+    if [ "$#" -eq 2 ]; then
+        hint="options go before the target directory"
+    else
+        hint="pass a name as the second argument"
+    fi
+    echo "Error: invalid agent name '$NEW_AGENT': must not start with '-' ($hint)" >&2
+    exit 1
+fi
+# Create parent directories if needed
+mkdir -p "$(dirname "$TARGET_DIR")"
+
 # Name of agent in template, to be replaced
 NAME_TEMPLATE="gptme-agent"
 
@@ -393,11 +404,14 @@ if [ "$WITH_DOTFILES" = true ]; then
     # Create symlinks to individual files (allows selective ejection)
     ln -sf ../gptme-contrib/dotfiles/install.sh "${TARGET_DIR}/dotfiles/install.sh"
     ln -sf ../gptme-contrib/dotfiles/README.md "${TARGET_DIR}/dotfiles/README.md"
-    ln -sf ../../../../gptme-contrib/dotfiles/.config/git/hooks/pre-commit "${TARGET_DIR}/dotfiles/.config/git/hooks/pre-commit"
-    ln -sf ../../../../gptme-contrib/dotfiles/.config/git/hooks/pre-push "${TARGET_DIR}/dotfiles/.config/git/hooks/pre-push"
-    ln -sf ../../../../gptme-contrib/dotfiles/.config/git/hooks/post-checkout "${TARGET_DIR}/dotfiles/.config/git/hooks/post-checkout"
-    ln -sf ../../../../gptme-contrib/dotfiles/.config/git/hooks/validate-branch-base.sh "${TARGET_DIR}/dotfiles/.config/git/hooks/validate-branch-base.sh"
-    ln -sf ../../../../gptme-contrib/dotfiles/.config/git/hooks/validate-worktree-tracking.sh "${TARGET_DIR}/dotfiles/.config/git/hooks/validate-worktree-tracking.sh"
+    # install.sh points people here; it looks for the script next to itself
+    ln -sf ../gptme-contrib/dotfiles/chain-global-hooks.sh "${TARGET_DIR}/dotfiles/chain-global-hooks.sh"
+    # Every hook contrib ships: a list here goes stale, and a missing hook is silent
+    for hook in "${TARGET_DIR}/gptme-contrib/dotfiles/.config/git/hooks"/*; do
+        [ -f "$hook" ] || continue
+        hook="$(basename "$hook")"
+        ln -sf "../../../../gptme-contrib/dotfiles/.config/git/hooks/${hook}" "${TARGET_DIR}/dotfiles/.config/git/hooks/${hook}"
+    done
 
     echo "✓ Dotfiles symlinks created (use dotfiles/install.sh to activate)"
 fi
