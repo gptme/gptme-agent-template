@@ -59,8 +59,10 @@ export GPTME_SESSIONS_DIR="$WORKSPACE/state/sessions"
 
 cd "$WORKSPACE"
 
+# Allowed to fail: under set -e a write to a closed pipe or a hung-up terminal
+# would otherwise end the script, skipping the push after the session.
 log() {
-    echo "[$(date +'%Y-%m-%d %H:%M:%S')] $*"
+    echo "[$(date +'%Y-%m-%d %H:%M:%S')] $*" 2>/dev/null || true
 }
 
 # --- Lock management ---
@@ -406,6 +408,10 @@ note_stop() { SESSION_STOP="$1 $2"; }
 trap 'note_stop HUP 1' HUP
 trap 'note_stop INT 2' INT
 trap 'note_stop TERM 15' TERM
+# Ctrl-C on `... | tee` kills `tee` too, and bash's own "Terminated" notice then
+# hits the closed pipe: catch SIGPIPE so that the write fails instead of killing
+# the script. A caught signal, unlike an ignored one, is reset in the session.
+trap ':' PIPE
 EXIT_CODE=0
 timeout "$SCRIPT_TIMEOUT" bash -c 'exec 8>&- "$@"' _ claude -p \
     --dangerously-skip-permissions \

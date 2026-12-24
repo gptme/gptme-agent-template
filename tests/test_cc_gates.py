@@ -575,9 +575,12 @@ def test_profile_errors_are_shown_and_strict_mode_is_restored(tmp_path: Path) ->
     assert result.returncode == 1, "the run went on after a failed step"
 
 
-def _stop_run_when(tmp_path: Path, ready: Path, sig: signal.Signals) -> tuple[int, str]:
+def _stop_run_when(
+    tmp_path: Path, ready: Path, sig: signal.Signals, close_output: bool = False
+) -> tuple[int, str]:
     """Start the runner, signal its process group once `ready` exists (what
-    systemctl stop and Ctrl-C do), and return its exit status and output."""
+    systemctl stop and Ctrl-C do), and return its exit status and output.
+    `close_output` closes the reader of its output just before the signal."""
     script = tmp_path / "scripts" / "runs" / "autonomous" / "autonomous-run-cc.sh"
     run = subprocess.Popen(
         ["bash", str(script)],
@@ -594,6 +597,10 @@ def _stop_run_when(tmp_path: Path, ready: Path, sig: signal.Signals) -> tuple[in
                 break
             time.sleep(0.1)
         assert ready.exists(), "the runner never got to the step under test"
+        if close_output:
+            assert run.stdout is not None
+            run.stdout.close()
+            run.stdout = None
         os.killpg(run.pid, sig)
         output, _ = run.communicate(timeout=15)
     finally:
@@ -705,6 +712,34 @@ def test_stop_during_the_session_still_pushes(tmp_path: Path) -> None:
     assert pushed.exists(), output
     # Killed by the signal, not an exit with 143, which systemd reports as a failure.
     assert code == -signal.SIGTERM, output
+
+
+@pytest.mark.parametrize(
+    "sig", [signal.SIGTERM, signal.SIGINT, signal.SIGHUP], ids=lambda s: s.name
+)
+def test_stop_during_the_session_pushes_when_nothing_reads_the_output(
+    tmp_path: Path, sig: signal.Signals
+) -> None:
+    """Ctrl-C on `... | tee` also kills `tee`: the log lines before the push
+    then write to a closed pipe, which must not end the script."""
+    _setup_workspace(tmp_path)
+    ready = tmp_path / "ready"
+    pushed = tmp_path / "pushed"
+    (tmp_path / "bin" / "claude").write_text(
+        f"#!/bin/bash\ntouch '{ready}'\nexec sleep 5\n"
+    )
+    (tmp_path / "bin" / "git").write_text(
+        f"#!/bin/bash\n[ \"$1\" != push ] || touch '{pushed}'\n"
+    )
+    script = tmp_path / "scripts" / "runs" / "autonomous" / "autonomous-run-cc.sh"
+    script.write_text(
+        script.read_text().replace("\ntimeout ", "\ntimeout --foreground ")
+    )
+
+    code, _ = _stop_run_when(tmp_path, ready, sig, close_output=True)
+
+    assert pushed.exists()
+    assert code == -sig
 
 
 @pytest.mark.parametrize(
