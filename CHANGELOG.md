@@ -61,6 +61,12 @@ do not add notes or footers between entries or after the last one.
 - **Source:** #186
 - **Do:** Delete the `session_categories:` line from the lessons in `lessons/tools/` that have one, unless your runner sets `CASCADE_CATEGORY`. The Claude Code hook skips lessons with that field when no category is set.
 
+## 2026-12-24 - Memory bridge: right project dir for symlinked and non-ASCII paths
+
+- **Action:** recommended
+- **Source:** #187
+- **Do:** Copy `scripts/setup-memory.sh` and `scripts/install-deps.sh`, then run `scripts/setup-memory.sh`. If the workspace path contains a symlink or a non-ASCII character, Claude Code has been writing its memories outside the repo; this moves them into `memory/`.
+
 ## 2026-11-29 - Runner: util-linux flock required on the service PATH
 
 - **Action:** required
