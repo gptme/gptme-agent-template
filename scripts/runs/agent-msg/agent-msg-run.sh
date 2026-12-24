@@ -12,6 +12,8 @@
 #   - A message is dispatched at most AGENT_MSG_MAX_ATTEMPTS times. A handler
 #     that ends without `reply` or `ack` (see TOOLS.md) would otherwise be
 #     relaunched on every retry forever.
+#   - A session that failed (API outage, expired login, usage limit) handled
+#     nothing, so it uses up no attempt. Retries after it wait longer each time.
 #   - Every dispatch logs msg_ts (from the file name) and launched_at so the
 #     send->pickup latency can be read from the journal. See README.md.
 #
@@ -104,6 +106,7 @@ for f in "$STATE_DIR"/attempts/*; do
 done
 
 if [ "${#PENDING[@]}" -eq 0 ]; then
+    rm -f "$STATE_DIR/one-at-a-time"
     log "nothing pending"
     exit 0
 fi
@@ -111,6 +114,8 @@ fi
 # Read-only here: counters are only written after the prompt is built, so a
 # failing build cannot burn attempts for messages that never reached a session.
 DISPATCH=()
+FEWEST=""
+FEWEST_N=0
 for p in "${PENDING[@]}"; do
     n=0
     [ -f "$STATE_DIR/attempts/$p" ] && n="$(cat "$STATE_DIR/attempts/$p")"
@@ -120,11 +125,43 @@ for p in "${PENDING[@]}"; do
         continue
     fi
     DISPATCH+=("$p")
+    if [ -z "$FEWEST" ] || [ "$n" -lt "$FEWEST_N" ]; then
+        FEWEST="$p"
+        FEWEST_N="$n"
+    fi
 done
 
 if [ "${#DISPATCH[@]}" -eq 0 ]; then
+    rm -f "$STATE_DIR/one-at-a-time"
     log "all pending messages hit the attempt cap; not launching"
     exit 0
+fi
+
+# A batch timed out: one slow message must not use up the time, and the
+# attempts, of the others. Least-tried first, so the rest get their turn.
+if [ -e "$STATE_DIR/one-at-a-time" ]; then
+    DISPATCH=("$FEWEST")
+fi
+
+# --- Backoff after failed sessions -----------------------------------------
+# Failed sessions do not count toward the attempt cap, so this is what bounds
+# them: wait 2, 4, 8, 16, then 30 minutes. The file holds "<failures> <epoch>".
+FAILURES=0
+if [ -f "$STATE_DIR/failures" ]; then
+    FAILED_AT=0
+    read -r FAILURES FAILED_AT <"$STATE_DIR/failures" || true
+    if ! [[ "$FAILURES" =~ ^[1-9][0-9]{0,5}$ && "$FAILED_AT" =~ ^[1-9][0-9]{0,11}$ ]]; then
+        FAILURES=0
+        FAILED_AT=0
+    fi
+    WAIT_S=1800
+    [ "$FAILURES" -gt 4 ] || WAIT_S=$((60 * 2 ** FAILURES))
+    SINCE_S=$(($(date -u +%s) - FAILED_AT))
+    # A negative value means the clock was set back; do not wait on it.
+    if [ "$FAILURES" -gt 0 ] && [ "$SINCE_S" -ge 0 ] && [ "$SINCE_S" -lt "$WAIT_S" ]; then
+        log "last $FAILURES session(s) failed; ${#DISPATCH[@]} message(s) stay pending, next try in $((WAIT_S - SINCE_S))s"
+        exit 0
+    fi
 fi
 
 # --- Budget gate -----------------------------------------------------------
@@ -148,9 +185,25 @@ fi
 
 SYSPROMPT_FILE=""
 OWN_AUTONOMOUS_LOCK=0
+SESSION_RUNNING=0
+# PREV remembers each pre-launch count, so a session that handled nothing can
+# put the counters back.
+declare -A PREV=()
+restore_attempts() {
+    local p
+    for p in "${!PREV[@]}"; do
+        if [ "${PREV[$p]}" -eq 0 ]; then
+            rm -f "$STATE_DIR/attempts/$p"
+        else
+            echo "${PREV[$p]}" >"$STATE_DIR/attempts/$p"
+        fi
+    done
+}
 # shellcheck disable=SC2317  # called by the EXIT trap
 cleanup() {
     [ -n "$SYSPROMPT_FILE" ] && rm -f "$SYSPROMPT_FILE"
+    # Stopped mid-session (systemctl stop, shutdown).
+    [ "$SESSION_RUNNING" -eq 1 ] && restore_attempts
     # Clear only a PID this run wrote, and truncate rather than delete, as
     # autonomous-run-cc.sh does. Exiting closes fd 8 and releases the flock.
     if [ "$OWN_AUTONOMOUS_LOCK" -eq 1 ] && [ "$(cat "$AUTONOMOUS_LOCKFILE" 2>/dev/null)" = "$$" ]; then
@@ -194,9 +247,7 @@ if ! "$WORKSPACE/scripts/build-system-prompt.sh" >"$SYSPROMPT_FILE"; then
     exit 1
 fi
 
-# PREV remembers each pre-launch count so a launch that never started a
-# session (see below) can put the counters back.
-declare -A PREV=()
+SESSION_RUNNING=1
 for p in "${DISPATCH[@]}"; do
     n=0
     [ -f "$STATE_DIR/attempts/$p" ] && n="$(cat "$STATE_DIR/attempts/$p")"
@@ -248,23 +299,36 @@ timeout "$SCRIPT_TIMEOUT" bash -c 'exec 8>&- 9>&- "$@"' _ "$CLAUDE_BIN" -p \
     --model "$MODEL" \
     --append-system-prompt-file "$SYSPROMPT_FILE" \
     "$PROMPT" </dev/null || EXIT_CODE=$?
+SESSION_RUNNING=0
 
-# The shim exits 126/127 when it cannot run $CLAUDE_BIN at all (not executable /
-# not found). No session ran, so those dispatches must not count toward the cap:
-# otherwise a broken install would mark every pending message STUCK.
-if [ "$EXIT_CODE" -eq 126 ] || [ "$EXIT_CODE" -eq 127 ]; then
-    for p in "${DISPATCH[@]}"; do
-        if [ "${PREV[$p]}" -eq 0 ]; then
-            rm -f "$STATE_DIR/attempts/$p"
-        else
-            echo "${PREV[$p]}" >"$STATE_DIR/attempts/$p"
+case "$EXIT_CODE" in
+    0)
+        rm -f "$STATE_DIR/failures"
+        ;;
+    124)
+        # The session did run, so the timeout counts. In a batch there is no
+        # telling which message was slow: retry them one by one instead.
+        rm -f "$STATE_DIR/failures"
+        log "session timed out after ${SCRIPT_TIMEOUT}s"
+        if [ "${#DISPATCH[@]}" -gt 1 ]; then
+            restore_attempts
+            : >"$STATE_DIR/one-at-a-time"
+            log "retrying these ${#DISPATCH[@]} messages one at a time; attempt counters restored"
         fi
-    done
-    log "ERROR: could not start '$CLAUDE_BIN' (exit: $EXIT_CODE); no session ran and attempt counters restored"
-    exit "$EXIT_CODE"
-fi
-if [ "$EXIT_CODE" -eq 124 ]; then
-    log "session timed out after ${SCRIPT_TIMEOUT}s"
-fi
+        ;;
+    125 | 126 | 127)
+        # 125: `timeout` itself failed (e.g. an invalid AGENT_MSG_TIMEOUT).
+        # 126/127: the shim cannot run $CLAUDE_BIN (not executable / not found).
+        # Free to retry, so no backoff: a repaired install works at once.
+        restore_attempts
+        log "ERROR: could not start '$CLAUDE_BIN' (exit: $EXIT_CODE); no session ran and attempt counters restored"
+        exit "$EXIT_CODE"
+        ;;
+    *)
+        restore_attempts
+        echo "$((FAILURES + 1)) $(date -u +%s)" >"$STATE_DIR/failures"
+        log "ERROR: session failed (exit: $EXIT_CODE); attempt counters restored, the next tries wait longer"
+        ;;
+esac
 log "agent-message session finished (exit: $EXIT_CODE)"
 exit "$EXIT_CODE"

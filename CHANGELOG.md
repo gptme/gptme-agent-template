@@ -37,6 +37,12 @@ do not add notes or footers between entries or after the last one.
 
 ## Entries
 
+## 2026-12-24 - Agent messages: an outage no longer strands pending messages
+
+- **Action:** recommended
+- **Source:** #184
+- **Do:** If you use event-driven inbox pickup, copy the updated `scripts/runs/agent-msg/agent-msg-run.sh`, keeping your own configuration. Before this, three failed sessions in a row (an API outage of a few minutes) marked every pending message `STUCK` for good. Messages already stuck: `rm -rf state/agent-msg` retries them.
+
 ## 2026-11-29 - Runner: util-linux flock required on the service PATH
 
 - **Action:** required

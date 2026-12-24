@@ -47,10 +47,17 @@ it logs `nothing pending` and exits without starting a model session.
 - **Retry cap.** A message is dispatched at most `AGENT_MSG_MAX_ATTEMPTS` (default 3)
   times; after that the script logs `STUCK:` and skips it. Counters live in
   `state/agent-msg/attempts/` and are dropped once the message leaves `pending`.
-  A run that never starts a session (prompt build fails, or `claude` cannot be
-  executed: exit 126/127) does not count toward the cap.
+  A run that never starts a session (prompt build fails, `claude` cannot be
+  executed, or `AGENT_MSG_TIMEOUT` is invalid) does not count toward the cap.
   Without the cap, a handler that decides "no reply needed" and never runs `ack`
   is relaunched at every retry. Handlers must end in `reply` or `ack` (`TOOLS.md`).
+- **Failed sessions.** A session that exits with an error (API outage, expired login,
+  usage limit) does not count toward the cap either, so messages are not `STUCK` once
+  the API is back. The next tries wait 2, 4, 8, 16 and then 30 minutes, also for
+  messages that arrive meanwhile. `rm state/agent-msg/failures` retries at once.
+- **Timeouts.** A session that hits `AGENT_MSG_TIMEOUT` counts. If it had several
+  messages, none of them is charged and they are retried one at a time, so a slow
+  message only uses up its own attempts.
 - **Budget.** The inbox forces discovery, not the budget. Before launching, the script
   runs the same `gptme-contrib/scripts/quota-gate.sh` check as the scheduled runner,
   for the session's model. A blocked check leaves the messages pending and the attempt
@@ -124,7 +131,7 @@ systemctl --user disable --now agent-msg-run.path agent-msg-run.timer
 systemctl --user stop agent-msg-run.service   # ends a pickup still running
 rm ~/.config/systemd/user/agent-msg-run.{path,service,timer}
 systemctl --user daemon-reload
-rm -rf state/agent-msg   # attempt counters only
+rm -rf state/agent-msg   # attempt counters and retry state only
 ```
 
 Messages keep arriving in `messages/inbox/` and are picked up by the next scheduled run.

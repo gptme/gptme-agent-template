@@ -15,6 +15,8 @@ import time
 from datetime import datetime, timezone
 from pathlib import Path
 
+import pytest
+
 SCRIPT = (
     Path(__file__).resolve().parents[1]
     / "scripts"
@@ -234,6 +236,133 @@ def test_claude_that_cannot_start_restores_an_existing_count(tmp_path: Path) -> 
     w["env"]["CLAUDE_BIN"] = str(tmp_path / "no-such-claude")
     assert _run(w).returncode == 127
     assert counter.read_text().strip() == "1"
+
+
+def test_invalid_timeout_leaves_attempts_unchanged(tmp_path: Path) -> None:
+    w = _workspace(tmp_path, [MSG])
+    w["env"]["AGENT_MSG_TIMEOUT"] = "20 min"
+    for _ in range(4):
+        r = _run(w)
+        assert r.returncode == 125, r.stdout + r.stderr
+        assert "no session ran" in r.stdout
+    assert not (tmp_path / "state" / "attempts" / MSG).exists()
+
+
+def _wait_is_over(tmp_path: Path) -> int:
+    """Move the last failure far enough back to retry; return the failure count."""
+    path = tmp_path / "state" / "failures"
+    count = int(path.read_text().split()[0])
+    path.write_text(f"{count} {int(time.time()) - 1801}\n")
+    return count
+
+
+def test_outage_does_not_use_up_attempts(tmp_path: Path) -> None:
+    w = _workspace(tmp_path, [MSG])
+    working = (tmp_path / "claude").read_text()
+    counter = tmp_path / "state" / "attempts" / MSG
+    assert _run(w).returncode == 0  # one session that did not reply
+    _exe(tmp_path / "claude", "echo 'API Error: 529 overloaded' >&2; exit 1\n")
+    for expected in range(1, 6):
+        assert _run(w).returncode == 1
+        assert counter.read_text().strip() == "1"
+        assert _wait_is_over(tmp_path) == expected
+    (tmp_path / "claude").write_text(working)
+    r = _run(w)
+    assert r.returncode == 0, r.stdout
+    assert _launch_count(w) == 2
+    assert not (tmp_path / "state" / "failures").exists()
+
+
+@pytest.mark.parametrize(
+    ("failures", "wait"), [(1, 120), (2, 240), (4, 960), (5, 1800), (99, 1800)]
+)
+def test_failed_sessions_are_retried_ever_more_slowly(
+    tmp_path: Path, failures: int, wait: int
+) -> None:
+    w = _workspace(tmp_path, [MSG])
+    state = tmp_path / "state" / "failures"
+    state.parent.mkdir()
+    state.write_text(f"{failures} {int(time.time()) - wait + 60}\n")
+    r = _run(w)
+    assert r.returncode == 0
+    assert f"last {failures} session(s) failed" in r.stdout
+    assert _launch_count(w) == 0
+    state.write_text(f"{failures} {int(time.time()) - wait - 1}\n")
+    assert _run(w).returncode == 0
+    assert _launch_count(w) == 1
+
+
+@pytest.mark.parametrize(
+    "content", ["", "x", "3", "a[$(touch pwned)0] 1", "2 9999999999"]
+)
+def test_unusable_failure_record_does_not_block_pickup(
+    tmp_path: Path, content: str
+) -> None:
+    """Truncated, foreign, or written before the clock was set back."""
+    w = _workspace(tmp_path, [MSG])
+    (tmp_path / "state").mkdir()
+    (tmp_path / "state" / "failures").write_text(content)
+    r = _run(w)
+    assert r.returncode == 0, r.stdout + r.stderr
+    assert _launch_count(w) == 1
+    assert not (tmp_path / "ws" / "pwned").exists()
+
+
+def test_slow_message_does_not_use_up_the_attempts_of_others(tmp_path: Path) -> None:
+    slow = MSG
+    quick = "20261117-120100-000002-erik-Quick.md"
+    w = _workspace(tmp_path, [slow, quick])
+    w["env"]["AGENT_MSG_TIMEOUT"] = "1"
+    launches = w["launches"]
+    # Only a session without the slow message gets to the quick one.
+    _exe(
+        tmp_path / "claude",
+        f'echo LAUNCH >> "{launches}"\n'
+        f'[[ "$*" != *{slow}* ]] || exec sleep 5\n'
+        f'echo handled >> "{tmp_path}/quick"\n',
+    )
+    attempts = tmp_path / "state" / "attempts"
+
+    r = _run(w)
+    assert r.returncode == 124
+    assert "one at a time" in r.stdout
+    assert not list(attempts.iterdir()), "a batch timeout was charged to a message"
+
+    assert [_run(w).returncode for _ in range(2)] == [124, 0]
+    assert (tmp_path / "quick").exists()
+    assert {p.name: p.read_text().strip() for p in attempts.iterdir()} == {
+        slow: "1",
+        quick: "1",
+    }
+
+
+def test_one_at_a_time_ends_when_the_inbox_is_empty(tmp_path: Path) -> None:
+    w = _workspace(tmp_path, [])
+    marker = tmp_path / "state" / "one-at-a-time"
+    marker.parent.mkdir()
+    marker.touch()
+    assert "nothing pending" in _run(w).stdout
+    assert not marker.exists()
+
+
+def test_stopped_session_leaves_attempts_unchanged(tmp_path: Path) -> None:
+    w = _workspace(tmp_path, [MSG])
+    ready = tmp_path / "ready"
+    _exe(tmp_path / "claude", f"touch '{ready}'; exec sleep 5\n")
+    run = subprocess.Popen(
+        ["bash", str(w["script"])],
+        env=w["env"],
+        stdout=subprocess.DEVNULL,
+        start_new_session=True,
+    )
+    for _ in range(100):
+        if ready.exists():
+            break
+        time.sleep(0.1)
+    assert (tmp_path / "state" / "attempts" / MSG).read_text().strip() == "1"
+    run.terminate()
+    assert run.wait(timeout=15) != 0
+    assert not (tmp_path / "state" / "attempts" / MSG).exists()
 
 
 def _quota_gate(tmp_path: Path, allow: bool) -> Path:
