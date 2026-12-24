@@ -68,12 +68,12 @@ def _fork_env(tmp_path: Path) -> dict[str, str]:
 
 
 def _fork(
-    tmp_path: Path, env: dict[str, str], target: str, name: str
+    tmp_path: Path, env: dict[str, str], target: str, name: str | None = None
 ) -> subprocess.CompletedProcess[str]:
     work = tmp_path / "work"
     work.mkdir(exist_ok=True)
     return subprocess.run(
-        ["bash", str(FORK), target, name],
+        ["bash", str(FORK), target, *([name] if name is not None else [])],
         cwd=work,
         env=env,
         capture_output=True,
@@ -216,4 +216,14 @@ def test_option_after_the_target_is_not_the_agent_name(
     result = _fork(tmp_path, env, "./agents/rover", option)
     assert result.returncode == 1, result.stdout + result.stderr
     assert "options go before the target" in result.stderr
+    assert not list((tmp_path / "work").iterdir()), "left something behind"
+
+
+def test_dash_name_from_the_directory_does_not_blame_an_option(tmp_path: Path) -> None:
+    """`fork.sh ./-bot` passed no option, so the hint must not mention one."""
+    env = _fork_env(tmp_path)
+    result = _fork(tmp_path, env, "./agents/-bot")
+    assert result.returncode == 1, result.stdout + result.stderr
+    assert "options go before" not in result.stderr
+    assert "pass a name as the second argument" in result.stderr
     assert not list((tmp_path / "work").iterdir()), "left something behind"

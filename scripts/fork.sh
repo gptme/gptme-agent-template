@@ -151,9 +151,15 @@ if [[ -z "$NEW_AGENT" ]] || [[ "$NEW_AGENT" == *[\\\"[:cntrl:]]* ]]; then
     echo "Error: invalid agent name '$NEW_AGENT': must be non-empty and must not contain a backslash, a double quote, or control characters" >&2
     exit 1
 fi
-# Options are only read before the target, so one after it ends up here
+# Options are only read before the target, so one after it ends up here.
+# Without a second argument the name came from the directory, not an option.
 if [[ "$NEW_AGENT" == -* ]]; then
-    echo "Error: invalid agent name '$NEW_AGENT': must not start with '-' (options go before the target directory)" >&2
+    if [ "$#" -eq 2 ]; then
+        hint="options go before the target directory"
+    else
+        hint="pass a name as the second argument"
+    fi
+    echo "Error: invalid agent name '$NEW_AGENT': must not start with '-' ($hint)" >&2
     exit 1
 fi
 # Create parent directories if needed
