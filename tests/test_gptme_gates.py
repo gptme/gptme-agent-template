@@ -10,6 +10,7 @@ from __future__ import annotations
 import json
 import os
 import pty
+import re
 import shutil
 import stat
 import subprocess
@@ -412,7 +413,7 @@ def test_pull_conflict_does_not_leave_unmerged_files(tmp_path: Path) -> None:
     assert (tmp_path / "state.md").read_text() == "local edit\n"
 
 
-@pytest.mark.parametrize("operation", ["rebase", "merge"])
+@pytest.mark.parametrize("operation", ["rebase", "merge", "cherry-pick", "revert"])
 def test_existing_git_operation_stops_before_agent(
     tmp_path: Path, operation: str
 ) -> None:
@@ -449,7 +450,12 @@ def test_existing_git_operation_stops_before_agent(
     git("checkout", "-q", "master")
     (tmp_path / "state.md").write_text("local\n")
     git("commit", "-qam", "local")
-    assert git(operation, "other", check=False).returncode != 0
+    if operation == "revert":
+        (tmp_path / "state.md").write_text("later\n")
+        git("commit", "-qam", "later")
+        assert git("revert", "--no-edit", "HEAD~1", check=False).returncode != 0
+    else:
+        assert git(operation, "other", check=False).returncode != 0
     (tmp_path / "state.md").write_text("resolved\n")
     git("add", "state.md")
     assert not git("diff", "--name-only", "--diff-filter=U").stdout
@@ -458,7 +464,12 @@ def test_existing_git_operation_stops_before_agent(
 
     assert result.returncode == 1, result.stdout + result.stderr
     assert "already in progress" in result.stdout
-    op_path = "rebase-merge" if operation == "rebase" else "MERGE_HEAD"
+    op_path = {
+        "rebase": "rebase-merge",
+        "merge": "MERGE_HEAD",
+        "cherry-pick": "CHERRY_PICK_HEAD",
+        "revert": "REVERT_HEAD",
+    }[operation]
     assert (tmp_path / ".git" / op_path).exists(), "operation was aborted"
     assert git("show", ":state.md").stdout == "resolved\n"
     assert not marker.exists(), "agent started during an unfinished git operation"
@@ -508,3 +519,17 @@ def test_failure_before_the_session_is_tried_again(tmp_path: Path) -> None:
     assert _run(tmp_path).returncode == 1
     assert _run(tmp_path).returncode == 1, "the run after a failure was skipped"
     assert not marker.exists()
+
+
+def test_prompt_names_one_journal_layout(tmp_path: Path) -> None:
+    """The journal path the prompt asks for must match the glob it commits."""
+    _setup_workspace(tmp_path)
+    prompt_copy = tmp_path / "prompt.txt"
+    (tmp_path / "bin" / "gptme").write_text(
+        f"#!/bin/bash\ncp \"${{@: -1}}\" '{prompt_copy}'\n"
+    )
+    assert _run(tmp_path).returncode == 0
+    prompt = prompt_copy.read_text()
+    assert "git-safe-commit journal/<today>/*.md" in prompt
+    assert f"{tmp_path}/journal/YYYY-MM-DD/topic.md" in prompt
+    assert not re.search(r"journal/(YYYY-MM-DD|\d{4}-\d\d-\d\d)-", prompt)

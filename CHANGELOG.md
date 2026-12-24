@@ -37,6 +37,12 @@ do not add notes or footers between entries or after the last one.
 
 ## Entries
 
+## 2026-12-24 - Runner: a stopped run no longer starts a session
+
+- **Action:** recommended
+- **Source:** #183
+- **Do:** Copy the updated `scripts/runs/autonomous/autonomous-run-cc.sh` and `autonomous-run.sh`, keeping your own configuration and prompt. Before this, stopping the Claude Code runner during its gates or pull still started a session, an unset variable in `~/.profile` ended every run without a message, and both runners started during an unfinished cherry-pick or revert.
+
 ## 2026-11-29 - Runner: util-linux flock required on the service PATH
 
 - **Action:** required
