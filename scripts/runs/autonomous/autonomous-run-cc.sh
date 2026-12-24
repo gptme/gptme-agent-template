@@ -112,6 +112,8 @@ release_lock() {
 # session tolerate failures, so without an exit here an interrupted gate or pull
 # counts as a failed one and the script goes on to start a session.
 PULLING=0
+# Not inherited: the EXIT traps read it in place of the real exit status.
+STOP_STATUS=
 # shellcheck disable=SC2317  # Called by trap, not directly
 stop_run() {
     # $1: signal name, $2: signal number
@@ -391,8 +393,14 @@ unset CLAUDE_CODE_ENTRYPOINT 2>/dev/null || true
 # timeout branch and the git-push safety net below are unreachable on exactly the
 # failing runs we most want them to handle.
 # From here on a stop must not skip the push below: systemd signals the session
-# too, and the script carries on once it has ended.
-trap : HUP INT TERM
+# too, and the script carries on once it has ended. Remember the signal and die
+# from it after the push, so systemd still sees a clean stop.
+SESSION_STOP=
+# shellcheck disable=SC2317  # Called by trap, not directly
+note_stop() { SESSION_STOP="$1 $2"; }
+trap 'note_stop HUP 1' HUP
+trap 'note_stop INT 2' INT
+trap 'note_stop TERM 15' TERM
 EXIT_CODE=0
 timeout "$SCRIPT_TIMEOUT" bash -c 'exec 8>&- "$@"' _ claude -p \
     --dangerously-skip-permissions \
@@ -415,4 +423,11 @@ fi
 git push origin master 2>/dev/null || true
 
 log "=== $AGENT_NAME autonomous run finished (exit: $EXIT_CODE) ==="
+if [ -n "$SESSION_STOP" ]; then
+    # shellcheck disable=SC2086  # "SIGNAME NUMBER"
+    set -- $SESSION_STOP
+    STOP_STATUS=$((128 + $2))
+    trap - "$1"
+    kill -s "$1" $$
+fi
 exit $EXIT_CODE

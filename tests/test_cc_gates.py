@@ -702,5 +702,35 @@ def test_stop_during_the_session_still_pushes(tmp_path: Path) -> None:
 
     code, output = _stop_run_when(tmp_path, ready, signal.SIGTERM)
 
-    assert code != 0, output
     assert pushed.exists(), output
+    # Killed by the signal, not an exit with 143, which systemd reports as a failure.
+    assert code == -signal.SIGTERM, output
+
+
+@pytest.mark.parametrize(
+    ("inherited", "claude_exit", "counted"), [("0", 3, False), ("1", 0, True)]
+)
+def test_inherited_stop_status_does_not_hide_the_exit_status(
+    tmp_path: Path, inherited: str, claude_exit: int, counted: bool
+) -> None:
+    """The EXIT traps prefer STOP_STATUS to the real status, so a value from the
+    environment would roll back (or keep) the wrong run."""
+    _setup_workspace(tmp_path)
+    contrib = tmp_path / "gptme-contrib" / "scripts" / "runs" / "autonomous"
+    (contrib / "session-gate.py").write_text(FAKE_GATE)
+    (tmp_path / "bin" / "claude").write_text(f"#!/bin/bash\nexit {claude_exit}\n")
+    script = tmp_path / "scripts" / "runs" / "autonomous" / "autonomous-run-cc.sh"
+    result = subprocess.run(
+        ["bash", str(script)],
+        env={
+            "PATH": f"{tmp_path}/bin:/usr/bin:/bin",
+            "HOME": str(tmp_path),
+            "STOP_STATUS": inherited,
+        },
+        stdin=subprocess.DEVNULL,
+        capture_output=True,
+        text=True,
+        timeout=30,
+    )
+    assert result.returncode == claude_exit, result.stderr
+    assert (tmp_path / "state" / "session-gate.json").exists() is counted
