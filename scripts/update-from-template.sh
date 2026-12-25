@@ -208,7 +208,8 @@ merge() {  # merge-file into the agent's copy; base is the old render or /dev/nu
 
 UPDATED=() ADDED=() REMOVED=() MERGED=() CONFLICTS=() SKIPPED=()
 while IFS= read -r f; do
-    [ "$f" = "$ORIGIN_FILE" ] && continue
+    # The setup task is seeded once; an older agent got through setup without it.
+    case "$f" in "$ORIGIN_FILE"|tasks/initial-agent-setup.md) continue ;; esac
     o="$OLD/$f" n="$NEW/$f" a="$f"
     if [ -e "$o" ] || [ -L "$o" ]; then
         { [ -e "$n" ] || [ -L "$n" ]; } && same "$o" "$n" && continue  # template did not change it
