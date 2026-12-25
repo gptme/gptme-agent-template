@@ -267,3 +267,45 @@ def test_memory_of_the_callers_project_is_left_alone(tmp_path: Path) -> None:
     agent = script.parents[1]
     bridge = projects / re.sub(r"[^A-Za-z0-9]", "-", str(agent)) / "memory"
     assert bridge.resolve() == (agent / "memory").resolve()
+
+
+def _run_in_repository(tmp_path: Path, remote: str | None) -> str:
+    """Run install-deps.sh in an agent on the branch "main" and return its output."""
+    script = _agent(tmp_path)
+    shutil.copytree(SCRIPTS / "lib", script.parent / "lib")
+    home = tmp_path / "home"
+    home.mkdir()
+    env = {**_ENV, "HOME": str(home), "CLAUDE_HOME": str(home / ".claude")}
+    env.update(GIT_CONFIG_GLOBAL="/dev/null", GIT_CONFIG_NOSYSTEM="1")
+    identity = ["-c", "user.name=T", "-c", "user.email=t@example.com"]
+    commands = [["init", "-q", "-b", "main"], ["add", "."]]
+    commands.append([*identity, "commit", "-q", "-m", "init"])
+    if remote:
+        commands.append(["remote", "add", "origin", remote])
+    for command in commands:
+        subprocess.run(["git", *command], cwd=script.parents[1], env=env, check=True)
+    result = subprocess.run(
+        ["bash", str(script)], capture_output=True, text=True, env=env, timeout=120
+    )
+    return result.stdout + result.stderr
+
+
+def test_push_that_works_is_reported_and_sends_nothing(tmp_path: Path) -> None:
+    remote = tmp_path / "remote.git"
+    subprocess.run(["git", "init", "-q", "--bare", str(remote)], check=True)
+    output = _run_in_repository(tmp_path, str(remote))
+    assert "scheduled runs can push" in output
+    assert "ready to fork" not in output
+    assert not list((remote / "refs" / "heads").iterdir())
+
+
+def test_push_that_fails_is_reported_as_missing(tmp_path: Path) -> None:
+    output = _run_in_repository(tmp_path, str(tmp_path / "gone.git"))
+    assert "could not push main to origin" in output
+    assert re.search(r"Missing \d+ dependencies:.*a working git push", output)
+
+
+def test_no_remote_is_said_and_is_not_a_missing_dependency(tmp_path: Path) -> None:
+    output = _run_in_repository(tmp_path, None)
+    assert "no remote: what the agent writes stays on this machine" in output
+    assert "a working git push" not in output

@@ -39,6 +39,8 @@ setup_repo() {
     touch "$dir/memory/.keep"
     # Copy the script under test into the repo so BASH_SOURCE[0] resolves to the right root.
     cp "$COMMIT_MEMORY" "$dir/scripts/commit-memory.sh"
+    mkdir -p "$dir/scripts/lib"
+    cp "$SCRIPT_DIR/lib/portable.sh" "$dir/scripts/lib/portable.sh"
     chmod +x "$dir/scripts/commit-memory.sh"
     git -C "$dir" add .
     ALLOW_GIT_IDENTITY=1 git -C "$dir" commit -q -m "init"
@@ -195,6 +197,8 @@ test_custom_dir_space_collision() {
     echo "inside" >"$repo/ab memory/baseline.md"
     echo "unrelated" >"$repo/memory/baseline.md"
     cp "$COMMIT_MEMORY" "$repo/scripts/commit-memory.sh"
+    mkdir -p "$repo/scripts/lib"
+    cp "$SCRIPT_DIR/lib/portable.sh" "$repo/scripts/lib/portable.sh"
     chmod +x "$repo/scripts/commit-memory.sh"
     git -C "$repo" add .
     ALLOW_GIT_IDENTITY=1 git -C "$repo" commit -q -m "init"

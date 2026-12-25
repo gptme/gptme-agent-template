@@ -59,6 +59,10 @@ export GPTME_SESSIONS_DIR="$WORKSPACE/state/sessions"
 
 cd "$WORKSPACE"
 
+# shellcheck source=scripts/lib/portable.sh
+. "$WORKSPACE/scripts/lib/portable.sh"
+NAME_LC="$(lowercase "$AGENT_NAME")"
+
 # Allowed to fail: under set -e a write to a closed pipe or a hung-up terminal
 # would otherwise end the script, skipping the push after the session.
 log() {
@@ -66,7 +70,7 @@ log() {
 }
 
 # --- Lock management ---
-LOCKFILE="/tmp/${AGENT_NAME,,}-autonomous.lock"
+LOCKFILE="/tmp/${NAME_LC}-autonomous.lock"
 
 acquire_lock() {
     # flock makes check-and-take atomic, so two runners (or this runner and the
@@ -74,15 +78,9 @@ acquire_lock() {
     # opener never truncates the holder's PID, and never unlink the file: a
     # second runner could flock a fresh inode at the same path. The PID check
     # still refuses a live holder that only wrote a PID (an older runner).
-    # Never fall back to a PID-only check: the inbox service may still have
-    # flock on its PATH, and that mixed protocol would allow simultaneous runs.
-    if ! command -v flock >/dev/null 2>&1; then
-        log "ERROR: flock is required (util-linux); install it and check the service PATH"
-        exit 1
-    fi
     exec 8>>"$LOCKFILE"
     local pid rc=0
-    flock -n -E 75 8 || rc=$?
+    lock_fd 8 || rc=$?
     if [ "$rc" -eq 75 ]; then
         pid=$(cat "$LOCKFILE" 2>/dev/null || echo "")
         log "ERROR: Another autonomous run is active (PID ${pid:-unknown})"
@@ -182,7 +180,7 @@ if [ "${FORCE_SESSION:-0}" != "1" ]; then
         # Set the prefix as its own statement: a `VAR=x source ...` prefix only
         # lasts for the `source` itself in bash (non-POSIX mode), so the later
         # quota_gate_check call would not see it.
-        export QUOTA_GATE_LOG_PREFIX="[${AGENT_NAME,,}-autonomous]"
+        export QUOTA_GATE_LOG_PREFIX="[${NAME_LC}-autonomous]"
         # shellcheck source=/dev/null
         source "$QUOTA_GATE_SCRIPT"
         if ! quota_gate_check --model "$MODEL"; then
@@ -257,7 +255,7 @@ if [ -n "$(git diff --name-only --diff-filter=U 2>/dev/null)" ]; then
 fi
 
 # --- Build system prompt ---
-SYSPROMPT_FILE=$(mktemp "/tmp/${AGENT_NAME,,}-sysprompt-XXXXXX")
+SYSPROMPT_FILE=$(mktemp "/tmp/${NAME_LC}-sysprompt-XXXXXX")
 trap 'uncount_failed_run "${STOP_STATUS:-$?}"; release_lock; rm -f "$SYSPROMPT_FILE"' EXIT
 
 log "Building system prompt from gptme.toml..."
@@ -305,6 +303,11 @@ Work on the selected task:
 - Don't ask questions — make reasonable decisions and document them.
 - Use absolute paths for all file operations."
 
+UNPUSHED="$(unpushed_note)"
+[ -z "$UNPUSHED" ] || PROMPT+="
+
+$UNPUSHED"
+
 log "Starting Claude Code session..."
 
 # Identify this as an autonomous run so the Stop hook tags records correctly
@@ -345,13 +348,8 @@ if [ "${AGENT_SESSION_IDENTITY:-1}" = "1" ]; then
         # belongs only in the cause object below. A real spawner may still set it.
         # Dispatch cause: why this session exists. `post_session` reads these
         # four names from the environment, so exporting them is the whole wiring.
-        if [ -n "${INVOCATION_ID:-}" ]; then
-            DISPATCH_CAUSE_KIND="systemd"
-            export AGENT_DISPATCH_ID="${AGENT_DISPATCH_ID:-$INVOCATION_ID}"
-        else
-            DISPATCH_CAUSE_KIND="manual"
-            export AGENT_DISPATCH_ID="${AGENT_DISPATCH_ID:-$$}"
-        fi
+        DISPATCH_CAUSE_KIND="$(run_trigger)"
+        export AGENT_DISPATCH_ID="${AGENT_DISPATCH_ID:-${INVOCATION_ID:-$$}}"
         # AGENT_PARENT_SESSION_ID is deliberately not defaulted: it is set by
         # whatever launched this run, and inventing a parent would fabricate
         # lineage. Pass it through untouched when present.
@@ -386,7 +384,10 @@ if [ -z "${AGENT_JOURNAL_PATH:-}" ]; then
     JOURNAL_RESERVED=1
     JOURNAL_DIR="$WORKSPACE/journal/$(date -u +%Y-%m-%d)"
     mkdir -p "$JOURNAL_DIR"
-    AGENT_JOURNAL_PATH="$(mktemp "$JOURNAL_DIR/autonomous-session-XXXXXXXX.md")"
+    # The suffix comes afterwards: a Mac's mktemp only fills in trailing Xs.
+    AGENT_JOURNAL_PATH="$(mktemp "$JOURNAL_DIR/autonomous-session-XXXXXXXX")"
+    mv "$AGENT_JOURNAL_PATH" "$AGENT_JOURNAL_PATH.md"
+    AGENT_JOURNAL_PATH+=".md"
 fi
 export AGENT_JOURNAL_PATH
 PROMPT+="
@@ -423,10 +424,10 @@ trap 'note_stop HUP 1' HUP
 trap 'note_stop INT 2' INT
 trap 'note_stop TERM 15' TERM
 EXIT_CODE=0
-timeout "$SCRIPT_TIMEOUT" bash -c 'exec 8>&- "$@"' _ claude -p \
+run_with_timeout "$SCRIPT_TIMEOUT" bash -c 'exec 8>&- "$@"' _ claude -p \
     --dangerously-skip-permissions \
     --model "$MODEL" \
-    "${SESSION_ID_ARGS[@]}" \
+    ${SESSION_ID_ARGS[@]+"${SESSION_ID_ARGS[@]}"} \
     --append-system-prompt-file "$SYSPROMPT_FILE" \
     "$PROMPT" </dev/null || EXIT_CODE=$?
 
@@ -440,8 +441,9 @@ elif [ $EXIT_CODE -ne 0 ]; then
     fi
 fi
 
-# Safety net: push any uncommitted work
-git push origin master 2>/dev/null || true
+# Safety net: push what the session committed. A failure is in the log, and the
+# next session is told (UNPUSHED above).
+push_branch || true
 
 log "=== $AGENT_NAME autonomous run finished (exit: $EXIT_CODE) ==="
 if [ -n "$SESSION_STOP" ]; then

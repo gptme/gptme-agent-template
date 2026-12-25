@@ -167,6 +167,16 @@ case $OS in
         check_cmd "jq" "jq" "brew install jq" || true
         check_cmd "gh" "GitHub CLI" "brew install gh" || true
         check_cmd "shellcheck" "shellcheck" "brew install shellcheck" || true
+        # Only git-safe-commit needs these two; the scheduled scripts do without.
+        check_cmd "flock" "flock (for git-safe-commit)" "brew install flock" || true
+        # shellcheck disable=SC2016  # expanded by the bash under test
+        if bash -c '((BASH_VERSINFO[0] * 100 + BASH_VERSINFO[1] >= 404))'; then
+            echo -e "${GREEN}✓${NC} bash: $(bash -c 'echo "$BASH_VERSION"')"
+        else
+            echo -e "${RED}✗${NC} bash: 4.4 or newer not found (for git-safe-commit)"
+            echo -e "  ${YELLOW}→ brew install bash${NC}"
+            MISSING+=("bash>=4.4")
+        fi
         ;;
     debian)
         check_cmd "tree" "tree" "sudo apt install tree" || true
@@ -256,6 +266,27 @@ else
     echo -e "${YELLOW}→${NC} scripts/setup-memory.sh not found — skipping memory bridge"
 fi
 
+# A finished agent (the template itself has fork.sh): can its scheduled runs push?
+# Asked the way a scheduled run does it, without anybody to type a password.
+IS_TEMPLATE=true
+[[ -f "$SCRIPT_DIR/fork.sh" ]] || IS_TEMPLATE=false
+if ! $IS_TEMPLATE && [[ -f "$SCRIPT_DIR/lib/portable.sh" ]]; then
+    echo ""
+    echo -e "${BLUE}Pushing to your remote:${NC}"
+    echo ""
+    # shellcheck source=scripts/lib/portable.sh
+    . "$SCRIPT_DIR/lib/portable.sh"
+    log() { echo -e "${RED}✗${NC} $*"; }
+    if [[ -z "$(cd "$SCRIPT_DIR" && branch_remote)" ]]; then
+        echo -e "${YELLOW}→${NC} no remote: what the agent writes stays on this machine"
+        echo "  (create an empty repository, then: git remote add origin URL && git push -u origin HEAD)"
+    elif (cd "$SCRIPT_DIR" && push_branch --dry-run); then
+        echo -e "${GREEN}✓${NC} scheduled runs can push"
+    else
+        MISSING+=("a working git push")
+    fi
+fi
+
 # Summary
 echo ""
 echo -e "${BLUE}==============================${NC}"
@@ -263,8 +294,12 @@ echo -e "${BLUE}==============================${NC}"
 if [[ ${#MISSING[@]} -eq 0 ]]; then
     echo -e "${GREEN}All dependencies installed!${NC}"
     echo ""
-    echo "You're ready to fork. Run:"
-    echo "  ./fork.sh <path> [<agent-name>]"
+    if $IS_TEMPLATE; then
+        echo "You're ready to fork. Run:"
+        echo "  ./scripts/fork.sh <path> [<agent-name>]"
+    else
+        echo "Your agent is ready. Start it with: gptme \"hello\""
+    fi
     exit 0
 else
     echo -e "${YELLOW}Missing ${#MISSING[@]} dependencies:${NC} ${MISSING[*]}"

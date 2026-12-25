@@ -25,6 +25,7 @@ SCRIPT = (
     / "agent-msg-run.sh"
 )
 
+LIB = Path(__file__).resolve().parents[1] / "scripts" / "lib"
 MSG = "20261117-120000-000001-erik-Hello.md"
 
 
@@ -39,6 +40,7 @@ def _workspace(tmp_path: Path, pending: list[str]) -> dict:
     d = ws / "scripts" / "runs" / "agent-msg"
     d.mkdir(parents=True)
     shutil.copy(SCRIPT, d / "agent-msg-run.sh")
+    shutil.copytree(LIB, ws / "scripts" / "lib")
     _exe(ws / "scripts" / "build-system-prompt.sh", "echo 'system prompt'\n")
     inbox = ws / "messages" / "inbox"
     inbox.mkdir(parents=True)
@@ -142,18 +144,18 @@ def test_pending_message_launches_one_session_with_timestamps(tmp_path: Path) ->
     assert MSG in Path(f"{w['launches']}.args").read_text()
 
 
-def test_missing_flock_is_an_error_not_a_busy_slot(tmp_path: Path) -> None:
+def test_unavailable_lock_is_an_error_not_a_busy_slot(tmp_path: Path) -> None:
     w = _workspace(tmp_path, [MSG])
     bindir = tmp_path / "bin"
     bindir.mkdir()
-    for name in ("bash", "dirname", "date", "mkdir"):
+    for name in ("bash", "dirname", "date", "mkdir", "tr"):
         executable = shutil.which(name)
         assert executable
         (bindir / name).symlink_to(executable)
     w["env"]["PATH"] = str(bindir)
     r = _run(w)
     assert r.returncode == 1, r.stdout + r.stderr
-    assert "ERROR: flock is required" in r.stdout
+    assert "failed (exit 127); not launching" in r.stdout
     assert "slot occupied" not in r.stdout
     assert _launch_count(w) == 0
     assert not (tmp_path / "state" / "attempts" / MSG).exists()
@@ -590,12 +592,13 @@ def test_single_lane_lock_refuses_a_real_scheduled_run(tmp_path: Path) -> None:
     w["env"]["AGENT_MSG_SINGLE_LANE"] = "1"
     runner_src = SCRIPT.parents[1] / "autonomous" / "autonomous-run-cc.sh"
     text = runner_src.read_text()
-    marker = 'LOCKFILE="/tmp/${AGENT_NAME,,}-autonomous.lock"'
+    marker = 'LOCKFILE="/tmp/${NAME_LC}-autonomous.lock"'
     assert marker in text, "runner lock path changed; update the single-lane adapter"
     # Own workspace, so a runner that got past the lock would find no git repo,
     # no prompt builder and only a stub `claude` (scripts/ is first on its PATH).
     runner_ws = tmp_path / "runner-ws"
     (runner_ws / "scripts" / "runs" / "autonomous").mkdir(parents=True)
+    shutil.copytree(LIB, runner_ws / "scripts" / "lib")
     runner = runner_ws / "scripts" / "runs" / "autonomous" / "autonomous-run-cc.sh"
     runner.write_text(text.replace(marker, f'LOCKFILE="{w["autonomous_lock"]}"'))
     _exe(
@@ -680,12 +683,12 @@ def test_single_lane_flock_error_is_not_a_busy_slot(tmp_path: Path) -> None:
     w["env"]["AGENT_MSG_SINGLE_LANE"] = "1"
     bindir = tmp_path / "bin"
     bindir.mkdir()
-    real_flock = shutil.which("flock")
-    assert real_flock
-    # Real flock for the slot lock (fd 9); a failing one for the lane (fd 8).
+    real_python = shutil.which("python3")
+    assert real_python
+    # The slot lock (fd 9) works; the one for the lane (fd 8) fails.
     _exe(
-        bindir / "flock",
-        f'case " $* " in *" 8 "*) exit 66;; esac\nexec "{real_flock}" "$@"\n',
+        bindir / "python3",
+        f'[ "${{@: -1}}" != 8 ] || exit 66\nexec "{real_python}" "$@"\n',
     )
     w["env"]["PATH"] = f"{bindir}:{w['env']['PATH']}"
     r = _run(w)
