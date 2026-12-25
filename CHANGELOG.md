@@ -37,6 +37,12 @@ do not add notes or footers between entries or after the last one.
 
 ## Entries
 
+## 2026-12-25 - Template repairs arrive with one command
+
+- **Action:** recommended
+- **Source:** this PR
+- **Do:** Copy `scripts/update-from-template.sh` from the template and run it from a clean checkout: `scripts/update-from-template.sh --from <the day your agent was made>` (its first commit). From then on it is one command, `scripts/update-from-template.sh`; it reads the revision from `.template-origin`, takes over what you never changed, merges the rest and prints the entries below that still need a hand.
+
 ## 2026-12-24 - Git hooks: link all of gptme-contrib's hooks
 
 - **Action:** recommended
