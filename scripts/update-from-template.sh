@@ -122,8 +122,12 @@ if [ -z "$FROM" ]; then
 fi
 OLD_REV="$(resolve_rev "$FROM")" || true
 NEW_REV="$(resolve_rev "$TO")" || true
-if [ -z "$OLD_REV" ] || [ -z "$NEW_REV" ]; then
-    echo "Error: cannot find revision '${FROM}' or '${TO}' in the template" >&2
+if [ -z "$OLD_REV" ]; then
+    echo "Error: the template has no revision '$FROM'; its history starts $(tgit log --reverse --format='%cs (%h)' HEAD | head -1)" >&2
+    exit 1
+fi
+if [ -z "$NEW_REV" ]; then
+    echo "Error: the template has no revision '$TO'" >&2
     exit 1
 fi
 if [ "$OLD_REV" = "$NEW_REV" ]; then
