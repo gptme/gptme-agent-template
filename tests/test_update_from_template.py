@@ -15,6 +15,7 @@ from test_fork_relative_target import _fork_env, _git
 
 TEMPLATE = Path(__file__).resolve().parents[1]
 RUNNER = "scripts/runs/autonomous/autonomous-run.sh"
+HEADER = "# Autonomous operation runner template for gptme agents"
 CHANGELOG_ENTRY = """## 2099-01-01 - Runner: a repair that needs a hand
 
 - **Action:** recommended
@@ -58,7 +59,7 @@ def _setup(tmp_path: Path) -> tuple[dict[str, str], Path, Path]:
 
     # The template's repair: other lines of the same runner, a new script and
     # a change list entry
-    _replace(tpl / RUNNER, "set -euo pipefail", "set -euo pipefail\n# repaired")
+    _replace(tpl / RUNNER, HEADER, HEADER + "\n# repaired")
     (tpl / "scripts/new-helper.sh").write_text("#!/bin/sh\necho gptme-agent\n")
     _replace(tpl / "CHANGELOG.md", "## Entries\n\n", "## Entries\n\n" + CHANGELOG_ENTRY)
     _git("add", "-A", cwd=tpl, env=env)
@@ -112,7 +113,7 @@ def test_update_is_one_commit_that_keeps_owner_changes(tmp_path: Path) -> None:
 
 def test_overlapping_change_is_marked_not_overwritten(tmp_path: Path) -> None:
     env, tpl, agent = _setup(tmp_path)
-    _replace(agent / RUNNER, "set -euo pipefail", "set -eu")
+    _replace(agent / RUNNER, HEADER, "# my own runner")
     _git("commit", "-qam", "my overlapping change", cwd=agent, env=env)
     head = _git("rev-parse", "HEAD", cwd=agent, env=env).strip()
 
@@ -121,7 +122,7 @@ def test_overlapping_change_is_marked_not_overwritten(tmp_path: Path) -> None:
     assert result.returncode == 2, out
     assert RUNNER in out
     runner = (agent / RUNNER).read_text()
-    assert "<<<<<<< yours\nset -eu\n" in runner, runner
+    assert "<<<<<<< yours\n# my own runner\n" in runner, runner
     assert "SCRIPT_TIMEOUT=1800" in runner
     # Nothing committed; everything else is staged for the commit to come
     assert _git("rev-parse", "HEAD", cwd=agent, env=env).strip() == head

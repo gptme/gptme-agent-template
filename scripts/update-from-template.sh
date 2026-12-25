@@ -25,14 +25,14 @@ Usage: scripts/update-from-template.sh [--from REV|YYYY-MM[-DD]] [--to REV] [--t
   --from      revision the agent was made from, only needed when
               .template-origin is missing; a day picks the template as it was
               at its end, a month as it was before the month began
-  --to        template revision to update to (default: master)
+  --to        template revision to update to (default: its default branch)
   --template  template repository (default: url= in .template-origin, else
               the template on GitHub)
   --dry-run   show what would change, write nothing
 EOF
 }
 
-FROM="" TO="master" TEMPLATE="" DRY_RUN=false
+FROM="" TO="HEAD" TEMPLATE="" DRY_RUN=false
 while [[ $# -gt 0 ]]; do
     case $1 in
         --from) FROM="$2"; shift 2 ;;
