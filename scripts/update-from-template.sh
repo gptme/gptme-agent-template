@@ -224,6 +224,11 @@ blocked_parent() {
     local d
     d="$(dirname "$1")"
     while [ "$d" != "." ]; do
+        # A dry run has not deleted the file that makes way for this directory
+        if $DRY_RUN && printf '%s\n' ${REMOVED[@]+"${REMOVED[@]}"} | grep -qxF -- "$d"; then
+            d="$(dirname "$d")"
+            continue
+        fi
         if [ -L "$d" ] || { [ -e "$d" ] && [ ! -d "$d" ]; } \
             || [ -L "$NEW/$d" ] || { [ -e "$NEW/$d" ] && [ ! -d "$NEW/$d" ]; }; then return 0; fi
         d="$(dirname "$d")"
@@ -264,7 +269,7 @@ merge() {  # three-way merge into the agent's copy
     if $ok; then MERGED+=("$f"); else CONFLICTS+=("$f"); fi
 }
 
-UPDATED=() ADDED=() REMOVED=() MERGED=() CONFLICTS=() SKIPPED=() TOUCHED=()
+UPDATED=() ADDED=() REMOVED=() MERGED=() CONFLICTS=() SKIPPED=() TOUCHED=() REPLACED=()
 while IFS= read -r f; do
     # The setup task is seeded once; an older agent got through setup without it.
     case "$f" in "$ORIGIN_FILE"|tasks/initial-agent-setup.md) continue ;; esac
@@ -281,7 +286,8 @@ while IFS= read -r f; do
         continue
     fi
     if [ -e "$o" ] || [ -L "$o" ]; then
-        if [ -e "$n" ] || [ -L "$n" ]; then
+        # A directory in its place means the template removed the file
+        if [ -f "$n" ] || [ -L "$n" ]; then
             if same "$a" "$n"; then continue                 # owner already has it
             elif same "$a" "$o"; then take "$f"; UPDATED+=("$f")
             elif [ ! -e "$a" ] && [ ! -L "$a" ]; then SKIPPED+=("$f (you deleted it; the template changed it)")
@@ -291,6 +297,7 @@ while IFS= read -r f; do
             fi
         else  # the template removed it
             if same "$a" "$o"; then $DRY_RUN || rm -f "$a"; TOUCHED+=("$f"); REMOVED+=("$f")
+                if [ -d "$n" ]; then REPLACED+=("$f"); fi
             elif [ -e "$a" ] || [ -L "$a" ]; then SKIPPED+=("$f (the template removed it; you changed it, so it stays)")
             fi
         fi
@@ -426,15 +433,29 @@ for f in "${TOUCHED[@]}"; do
         OURS+=("$f")
     fi
 done
+# A file that turned into a directory: git commit refuses its name and takes the
+# paths below it, git restore takes its name and refuses the paths below it.
+COMMIT=() RESTORE=()
+for f in "${OURS[@]}"; do
+    replaced=false below=false
+    for r in ${REPLACED[@]+"${REPLACED[@]}"}; do
+        case "$f" in "$r") replaced=true ;; "$r"/*) below=true ;; esac
+    done
+    $below || RESTORE+=("$f")
+    if ! { $replaced && [ -d "$f" ]; }; then COMMIT+=("$f"); fi
+done
 if [ ${#CONFLICTS[@]} -gt 0 ]; then
     git reset --quiet -- ${CONFLICTS[@]+"${CONFLICTS[@]}"}
     echo
     # Both commands name the update's paths only, like the commit below.
-    PATHS_FILE="$(git rev-parse --git-path template-update-paths)"
-    printf '%s\n' "${OURS[@]}" > "$PATHS_FILE"
+    # Absolute, and paths from the top: they also work from a subdirectory.
+    PATHS_FILE="$(git rev-parse --absolute-git-dir)/template-update-paths"
+    printf ':(top,literal)%s\n' "${COMMIT[@]}" > "$PATHS_FILE"
+    printf ':(top,literal)%s\n' "${RESTORE[@]}" > "$PATHS_FILE-restore"
     PATHS_FILE_Q="$(printf '%q' "$PATHS_FILE")"
+    RESTORE_FILE_Q="$(printf '%q' "$PATHS_FILE-restore")"
     echo "Resolve the conflicts, then: git commit -m \"$MSG\" --pathspec-from-file=$PATHS_FILE_Q"
-    echo "To give up instead: git restore --source=HEAD --staged --worktree --pathspec-from-file=$PATHS_FILE_Q && git submodule update"
+    echo "To give up instead: git restore --source=HEAD --staged --worktree --pathspec-from-file=$RESTORE_FILE_Q && git submodule update"
     exit 2
 fi
 if git diff --cached --quiet -- "${OURS[@]}"; then
@@ -442,6 +463,6 @@ if git diff --cached --quiet -- "${OURS[@]}"; then
     exit 0
 fi
 # Only these paths: the index may hold what another session staged meanwhile.
-git commit --quiet -m "$MSG" -- "${OURS[@]}" || { echo "The commit was refused (a hook?); the update is staged: fix it, then git commit -m \"$MSG\"" >&2; exit 1; }
+git commit --quiet -m "$MSG" -- "${COMMIT[@]}" || { echo "The commit was refused (a hook?); the update is staged: fix it, then git commit -m \"$MSG\"" >&2; exit 1; }
 echo
 echo "Committed $(git rev-parse --short HEAD) \"$MSG\". To undo it: git revert HEAD && git submodule update"

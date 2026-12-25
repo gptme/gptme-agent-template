@@ -411,6 +411,56 @@ def test_a_removed_file_is_part_of_the_commit(tmp_path: Path) -> None:
 
 
 @pytest.mark.parametrize(
+    "conflict", [None, "Resolve the conflicts, then: ", "To give up instead: "]
+)
+def test_a_file_that_became_a_directory_is_replaced(
+    tmp_path: Path, conflict: str | None
+) -> None:
+    env, tpl, agent = _setup(tmp_path)
+    if conflict:
+        _replace(agent / RUNNER, HEADER, "# my own runner")
+        _git("commit", "-qam", "my overlapping change", cwd=agent, env=env)
+    before = _git("rev-parse", "HEAD^{tree}", cwd=agent, env=env)
+    target = "scripts/README.md"
+    _git("rm", "-q", target, cwd=tpl, env=env)
+    (tpl / target).mkdir()
+    (tpl / target / "index.md").write_text("split up\n")
+    _git("add", target, cwd=tpl, env=env)
+    _git("commit", "-qm", "split", cwd=tpl, env=env)
+
+    dry = subprocess.run(
+        [
+            "bash",
+            "scripts/update-from-template.sh",
+            "--template",
+            str(tpl),
+            "--dry-run",
+        ],
+        cwd=agent,
+        env=env,
+        stdin=subprocess.DEVNULL,
+        capture_output=True,
+        text=True,
+        timeout=600,
+    )
+    assert dry.returncode == 0, dry.stdout + dry.stderr
+    assert "Left alone" not in dry.stdout, dry.stdout
+
+    result = _update(agent, tpl, env)
+    assert result.returncode == (2 if conflict else 0), result.stdout + result.stderr
+    assert (agent / target / "index.md").read_text() == "split up\n"
+    if conflict:
+        command = result.stdout.split(conflict)[1].splitlines()[0]
+        subprocess.run(["bash", "-c", command], cwd=agent, env=env, check=True)
+    assert _git("status", "--porcelain", cwd=agent, env=env) == ""
+    if conflict is None:
+        _git("revert", "--no-edit", "HEAD", cwd=agent, env=env)
+    after = _git("rev-parse", "HEAD^{tree}", cwd=agent, env=env)
+    kept = conflict == "Resolve the conflicts, then: "
+    assert (after != before) == kept
+
+
+@pytest.mark.parametrize(
     "choice", ["Resolve the conflicts, then: ", "To give up instead: "]
 )
 def test_the_commands_shown_for_a_conflict_leave_other_work_alone(
@@ -426,7 +476,10 @@ def test_the_commands_shown_for_a_conflict_leave_other_work_alone(
     _git("add", "staged-notes.txt", cwd=agent, env=env)
 
     command = result.stdout.split(choice)[1].splitlines()[0]
-    subprocess.run(["bash", "-c", command], cwd=agent, env=env, check=True)
+    # From beside the conflicted file, where someone resolving it stands
+    subprocess.run(
+        ["bash", "-c", command], cwd=(agent / RUNNER).parent, env=env, check=True
+    )
 
     assert _git("status", "--porcelain", cwd=agent, env=env) == "A  staged-notes.txt\n"
     after = _git("rev-parse", "HEAD^{tree}", cwd=agent, env=env)
