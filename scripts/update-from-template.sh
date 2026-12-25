@@ -292,6 +292,8 @@ while IFS= read -r f; do
     else  # the template added it
         if [ ! -e "$a" ] && [ ! -L "$a" ]; then take "$f"; ADDED+=("$f")
         elif same "$a" "$n"; then continue
+        elif [ -L "$a" ] || [ -L "$n" ] || [ ! -f "$a" ] || git check-ignore -q -- "$f"; then
+            SKIPPED+=("$f (the template added it; yours is ignored, not a regular file, or one is a link)")
         else
             # An approximate --from may predate this file's introduction.
             # Surface an add/add conflict rather than silently losing a repair

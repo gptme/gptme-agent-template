@@ -529,12 +529,16 @@ def test_official_address_spellings_do_not_require_template_again(
 def test_early_base_reports_existing_addition_as_a_conflict(tmp_path: Path) -> None:
     env, tpl, agent = _setup(tmp_path)
     early = _git("rev-parse", "HEAD~1", cwd=tpl, env=env).strip()
-    # The agent was actually forked after this helper was introduced, but its
-    # owner supplies a date before that introduction as the migration base.
+    # First update to the revision introducing the helper, then repair it and
+    # deliberately give the updater a base older than the recorded revision.
+    first = _update(agent, tpl, env)
+    assert first.returncode == 0, first.stdout + first.stderr
     helper = agent / "scripts/new-helper.sh"
-    helper.write_text("the version from my fork\n")
-    _git("add", "scripts/new-helper.sh", cwd=agent, env=env)
-    _git("commit", "-qm", "fork already included helper", cwd=agent, env=env)
+    original = helper.read_text()
+    with (tpl / "scripts/new-helper.sh").open("a") as f:
+        f.write("echo repaired\n")
+    _git("commit", "-qam", "repair the introduced helper", cwd=tpl, env=env)
+    assert early not in (agent / ".template-origin").read_text()
     result = subprocess.run(
         [
             "bash",
@@ -554,5 +558,39 @@ def test_early_base_reports_existing_addition_as_a_conflict(tmp_path: Path) -> N
     out = result.stdout + result.stderr
     assert result.returncode == 2, out
     assert "<<<<<<< yours" in helper.read_text(), out
-    assert "the version from my fork" in helper.read_text()
+    assert original in helper.read_text()
+    assert "echo repaired" in helper.read_text()
     assert "CONFLICTS" in out
+
+
+@pytest.mark.parametrize("kind", ["link", "ignored"])
+def test_existing_template_addition_keeps_nonmergeable_local_content(
+    tmp_path: Path, kind: str
+) -> None:
+    env, tpl, agent = _setup(tmp_path)
+    helper = agent / "scripts/new-helper.sh"
+    if kind == "link":
+        helper.symlink_to("owned-target.sh")
+        (agent / "scripts/owned-target.sh").write_text("owner target\n")
+        _git(
+            "add",
+            "scripts/new-helper.sh",
+            "scripts/owned-target.sh",
+            cwd=agent,
+            env=env,
+        )
+    else:
+        helper.write_text("private local content\n")
+        with (agent / ".gitignore").open("a") as f:
+            f.write("\nscripts/new-helper.sh\n")
+        _git("add", ".gitignore", cwd=agent, env=env)
+    _git("commit", "-qm", "owner content", cwd=agent, env=env)
+    result = _update(agent, tpl, env)
+    out = result.stdout + result.stderr
+    if kind == "link":
+        assert helper.is_symlink(), out
+        assert helper.readlink() == Path("owned-target.sh")
+        assert helper.read_text() == "owner target\n"
+    else:
+        assert helper.read_text() == "private local content\n", out
+    assert "Left alone" in out
