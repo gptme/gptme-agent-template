@@ -23,8 +23,8 @@ usage() {
 Usage: scripts/update-from-template.sh [--from REV|YYYY-MM[-DD]] [--to REV] [--template URL|DIR] [--dry-run]
 
   --from      revision the agent was made from, only needed when
-              .template-origin is missing; a day picks the template as it was
-              at its end, a month as it was before the month began
+              .template-origin is missing; a day or month picks the template
+              as it was before that day or month began
   --to        template revision to update to (default: its default branch)
   --template  template repository (default: url= in .template-origin, else
               the template on GitHub)
@@ -95,9 +95,8 @@ resolve_rev() {
     if [[ "$rev" =~ ^[0-9]{4}-[0-9]{2}(-[0-9]{2})?$ ]]; then
         # Err on the old side: a base older than the agent at worst marks more
         # conflicts, while a newer one quietly undoes the template's changes in
-        # between. So a month means the revision before it began, a day the
-        # one at its end.
-        local until="$rev 23:59:59"
+        # between. So a day or a month means the revision before it began.
+        local until="$rev 00:00:00"
         [[ "$rev" =~ ^[0-9]{4}-[0-9]{2}$ ]] && until="$rev-01 00:00:00"
         # along the history of the target revision, not whatever the clone checked out
         tgit rev-list -1 --first-parent --until="$until" "${NEW_REV:-HEAD}"
@@ -195,17 +194,24 @@ blocked_parent() {
     return 1
 }
 merge() {  # three-way merge into the agent's copy
-    local f="$1" base="$OLD/$1" label="template ${OLD_REV:0:7}"
-    if git merge-file -p -q "$f" "$base" "$NEW/$f" >/dev/null; then
-        $DRY_RUN || git merge-file -q "$f" "$base" "$NEW/$f"
-        MERGED+=("$f")
-    elif [ "$f" = .gitmodules ]; then
+    local f="$1" base="$OLD/$1" label="template ${OLD_REV:0:7}" ok=true
+    git merge-file -p -q -L yours -L "$label" -L "template ${NEW_REV:0:7}" \
+        "$f" "$base" "$NEW/$f" > "$WORK/merged" || ok=false
+    if ! $ok && [ "$f" = .gitmodules ]; then
         # git reads it on every command, so conflict markers would break git itself
         SKIPPED+=("$f (your change and the template's overlap; compare by hand)")
-    else
-        $DRY_RUN || git merge-file -q -L yours -L "$label" -L "template ${NEW_REV:0:7}" "$f" "$base" "$NEW/$f" || true
-        CONFLICTS+=("$f")
+        return 0
     fi
+    if ! $DRY_RUN; then
+        # A new file, not a rewrite in place: this very script may be the one
+        # being merged, and bash keeps reading it while it runs.
+        local exe=false
+        [ -x "$f" ] && exe=true
+        rm -f "$f"
+        cp "$WORK/merged" "$f"
+        if $exe; then chmod +x "$f"; fi
+    fi
+    if $ok; then MERGED+=("$f"); else CONFLICTS+=("$f"); fi
 }
 
 UPDATED=() ADDED=() REMOVED=() MERGED=() CONFLICTS=() SKIPPED=()
