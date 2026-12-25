@@ -181,25 +181,50 @@ take() {  # copy the new version over, keeping links as links
     rm -f "$1"
     cp -P "$NEW/$1" "$1"
 }
+# A parent directory that is a link (say into gptme-contrib) or a file: writing
+# there would change something else, so such paths are left alone.
+blocked_parent() {
+    local d
+    d="$(dirname "$1")"
+    while [ "$d" != "." ]; do
+        if [ -L "$d" ] || { [ -e "$d" ] && [ ! -d "$d" ]; }; then return 0; fi
+        d="$(dirname "$d")"
+    done
+    return 1
+}
+merge() {  # merge-file into the agent's copy; base is the old render or /dev/null
+    local f="$1" base="$2" label="$3"
+    if git merge-file -p -q "$f" "$base" "$NEW/$f" >/dev/null; then
+        $DRY_RUN || git merge-file -q "$f" "$base" "$NEW/$f"
+        MERGED+=("$f")
+    elif [ "$f" = .gitmodules ]; then
+        # git reads it on every command, so conflict markers would break git itself
+        SKIPPED+=("$f (your change and the template's overlap; compare by hand)")
+    else
+        $DRY_RUN || git merge-file -q -L yours -L "$label" -L "template ${NEW_REV:0:7}" "$f" "$base" "$NEW/$f" || true
+        CONFLICTS+=("$f")
+    fi
+}
 
 UPDATED=() ADDED=() REMOVED=() MERGED=() CONFLICTS=() SKIPPED=()
 while IFS= read -r f; do
     [ "$f" = "$ORIGIN_FILE" ] && continue
-    o="$OLD/$f" n="$NEW/$f" a="$AGENT_DIR/$f"
+    o="$OLD/$f" n="$NEW/$f" a="$f"
+    if [ -e "$o" ] || [ -L "$o" ]; then
+        { [ -e "$n" ] || [ -L "$n" ]; } && same "$o" "$n" && continue  # template did not change it
+    fi
+    if blocked_parent "$f"; then
+        SKIPPED+=("$f (a directory above it is a link or a file in your agent)")
+        continue
+    fi
     if [ -e "$o" ] || [ -L "$o" ]; then
         if [ -e "$n" ] || [ -L "$n" ]; then
-            same "$o" "$n" && continue                      # template did not change it
             if same "$a" "$n"; then continue                 # owner already has it
             elif same "$a" "$o"; then take "$f"; UPDATED+=("$f")
             elif [ ! -e "$a" ] && [ ! -L "$a" ]; then SKIPPED+=("$f (you deleted it; the template changed it)")
-            elif [ -L "$a" ] || [ -L "$o" ] || [ -L "$n" ]; then SKIPPED+=("$f (a link both changed; the template's is $(readlink "$n" 2>/dev/null || echo 'a file'))")
-            else
-                if $DRY_RUN; then
-                    git merge-file -p -q "$a" "$o" "$n" >/dev/null && MERGED+=("$f") || CONFLICTS+=("$f")
-                else
-                    git merge-file -q -L "yours" -L "template ${OLD_REV:0:7}" -L "template ${NEW_REV:0:7}" "$a" "$o" "$n" \
-                        && MERGED+=("$f") || CONFLICTS+=("$f")
-                fi
+            elif [ -L "$a" ] || [ -L "$o" ] || [ -L "$n" ] || [ ! -f "$a" ]; then
+                SKIPPED+=("$f (a link both changed; the template's is $(readlink "$n" 2>/dev/null || echo 'a file'))")
+            else merge "$f" "$o" "template ${OLD_REV:0:7}"
             fi
         else  # the template removed it
             if same "$a" "$o"; then $DRY_RUN || rm -f "$a"; REMOVED+=("$f")
@@ -208,16 +233,9 @@ while IFS= read -r f; do
         fi
     else  # the template added it
         if [ ! -e "$a" ] && [ ! -L "$a" ]; then take "$f"; ADDED+=("$f")
-        elif ! same "$a" "$n"; then
-            if [ -f "$a" ] && [ ! -L "$a" ] && [ ! -L "$n" ]; then
-                if $DRY_RUN; then CONFLICTS+=("$f")
-                else
-                    git merge-file -q -L "yours" -L "nothing" -L "template ${NEW_REV:0:7}" "$a" /dev/null "$n" \
-                        && MERGED+=("$f") || CONFLICTS+=("$f")
-                fi
-            else
-                SKIPPED+=("$f (the template added it; you already have something else there)")
-            fi
+        elif same "$a" "$n"; then continue
+        elif [ -f "$a" ] && [ ! -L "$a" ] && [ ! -L "$n" ]; then merge "$f" /dev/null "nothing"
+        else SKIPPED+=("$f (the template added it; you already have something else there)")
         fi
     fi
 done < <({ list_files "$OLD"; list_files "$NEW"; } | sort -u)
