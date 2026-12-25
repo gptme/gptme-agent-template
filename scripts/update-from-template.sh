@@ -145,6 +145,8 @@ for stub in prek pre-commit gptodo; do printf '#!/bin/sh\nexit 0\n' > "$WORK/bin
 render() {
     local rev="$1" out="$2"
     tgit worktree add --quiet --detach "$WORK/src-$out" "$rev"
+    local fork="$WORK/src-$out/scripts/fork.sh"
+    [ -f "$fork" ] || fork="$WORK/src-$out/fork.sh"  # before 2026-01 it sat in the root
     local contrib_env=()
     if [ -e gptme-contrib/.git ]; then
         contrib_env=(GIT_CONFIG_COUNT=2
@@ -155,7 +157,7 @@ render() {
     env HOME="$WORK/home" PATH="$WORK/bin:$PATH" "${contrib_env[@]}" \
         GIT_AUTHOR_NAME=template GIT_AUTHOR_EMAIL=template@localhost \
         GIT_COMMITTER_NAME=template GIT_COMMITTER_EMAIL=template@localhost \
-        "$WORK/src-$out/scripts/fork.sh" "${OPTIONS[@]}" "$WORK/$out/$(basename "$AGENT_DIR")" "$NAME" \
+        "$fork" "${OPTIONS[@]}" "$WORK/$out/$(basename "$AGENT_DIR")" "$NAME" \
         > "$WORK/$out.log" 2>&1 || { echo "Error: fork.sh at ${rev:0:7} failed:" >&2; tail -20 "$WORK/$out.log" >&2; exit 1; }
 }
 echo "Rendering both revisions with fork.sh..."
