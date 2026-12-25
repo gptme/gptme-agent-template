@@ -345,6 +345,46 @@ def test_terminated_runner_stops_gptme(tmp_path: Path, ignores_term: bool) -> No
                 pass
 
 
+def test_no_pull_without_an_upstream(tmp_path: Path) -> None:
+    """A workspace fresh from `gptme-agent create` has no remote."""
+    marker = _setup_workspace(tmp_path)
+    (tmp_path / "bin" / "git").unlink()  # this test needs real git
+    subprocess.run(["git", "init", "-q", str(tmp_path)], check=True)
+
+    result = _run(tmp_path, {"FORCE_SESSION": "1"})
+
+    assert result.returncode == 0, result.stdout + result.stderr
+    assert "no upstream, nothing to pull" in result.stdout
+    assert "tracking information" not in result.stdout + result.stderr
+    assert "Git pull failed" not in result.stdout
+    assert marker.exists()
+
+
+def test_remote_without_an_upstream_warns(tmp_path: Path) -> None:
+    """`git push origin master` without -u leaves a remote but no upstream."""
+    _setup_workspace(tmp_path)
+    (tmp_path / "bin" / "git").unlink()  # this test needs real git
+    subprocess.run(["git", "init", "-q", "-b", "master", str(tmp_path)], check=True)
+    subprocess.run(
+        [
+            "git",
+            "-C",
+            str(tmp_path),
+            "remote",
+            "add",
+            "origin",
+            str(tmp_path / "nowhere.git"),
+        ],
+        check=True,
+    )
+
+    result = _run(tmp_path, {"FORCE_SESSION": "1"})
+
+    assert result.returncode == 0, result.stdout + result.stderr
+    assert "WARNING: this branch has no upstream" in result.stdout
+    assert "git branch -u origin/master" in result.stdout
+
+
 def test_pull_conflict_does_not_leave_unmerged_files(tmp_path: Path) -> None:
     """With pull configured to merge, a conflicting `git pull` must not leave
     unmerged files behind for every later pull and commit to trip on."""
