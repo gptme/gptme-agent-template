@@ -594,3 +594,48 @@ def test_existing_template_addition_keeps_nonmergeable_local_content(
     else:
         assert helper.read_text() == "private local content\n", out
     assert "Left alone" in out
+
+
+def test_ignored_modified_file_is_not_merged(tmp_path: Path) -> None:
+    env, tpl, agent = _setup(tmp_path)
+    target = agent / "ABOUT.md"
+    _git("rm", "--cached", "ABOUT.md", cwd=agent, env=env)
+    with (agent / ".gitignore").open("a") as f:
+        f.write("\nABOUT.md\n")
+    target.write_text("private owner content\n")
+    _git("add", ".gitignore", cwd=agent, env=env)
+    _git("commit", "-qm", "keep local about", cwd=agent, env=env)
+    with (tpl / "ABOUT.md").open("a") as f:
+        f.write("\ntemplate repair\n")
+    _git("commit", "-qam", "change about", cwd=tpl, env=env)
+    result = _update(agent, tpl, env)
+    assert target.read_text() == "private owner content\n", (
+        result.stdout + result.stderr
+    )
+
+
+def test_directory_replaced_by_link_keeps_its_local_children(tmp_path: Path) -> None:
+    env, tpl, agent = _setup(tmp_path)
+    before = (agent / "scripts/runs/autonomous/autonomous-run.sh").read_bytes()
+    _git("rm", "-qr", "scripts/runs", cwd=tpl, env=env)
+    (tpl / "scripts/runs").symlink_to("../gptme-contrib/scripts")
+    _git("add", "scripts/runs", cwd=tpl, env=env)
+    _git("commit", "-qm", "link the script library", cwd=tpl, env=env)
+    result = _update(agent, tpl, env)
+    out = result.stdout + result.stderr
+    assert (
+        agent / "scripts/runs/autonomous/autonomous-run.sh"
+    ).read_bytes() == before, out
+    assert "Left alone" in out
+
+
+def test_add_add_keeps_the_owners_executable_bit(tmp_path: Path) -> None:
+    env, tpl, agent = _setup(tmp_path)
+    helper = agent / "scripts/new-helper.sh"
+    helper.write_text("my sourced helper\n")
+    helper.chmod(0o644)
+    _git("add", "scripts/new-helper.sh", cwd=agent, env=env)
+    _git("commit", "-qm", "nonexecutable local helper", cwd=agent, env=env)
+    result = _update(agent, tpl, env)
+    assert result.returncode == 2, result.stdout + result.stderr
+    assert helper.stat().st_mode & 0o111 == 0

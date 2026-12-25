@@ -224,7 +224,8 @@ blocked_parent() {
     local d
     d="$(dirname "$1")"
     while [ "$d" != "." ]; do
-        if [ -L "$d" ] || { [ -e "$d" ] && [ ! -d "$d" ]; }; then return 0; fi
+        if [ -L "$d" ] || { [ -e "$d" ] && [ ! -d "$d" ]; } \
+            || [ -L "$NEW/$d" ] || { [ -e "$NEW/$d" ] && [ ! -d "$NEW/$d" ]; }; then return 0; fi
         d="$(dirname "$d")"
     done
     return 1
@@ -252,7 +253,7 @@ merge() {  # three-way merge into the agent's copy
         # The owner's executable bit, unless the template changed it.
         local exe=false
         [ -x "$f" ] && exe=true
-        if [ "$(exec_bit "$base")" != "$(exec_bit "$NEW/$f")" ]; then
+        if [ "$base" != "$WORK/empty-base" ] && [ "$(exec_bit "$base")" != "$(exec_bit "$NEW/$f")" ]; then
             if [ -x "$NEW/$f" ]; then exe=true; else exe=false; fi
         fi
         rm -f "$f"
@@ -268,6 +269,10 @@ while IFS= read -r f; do
     # The setup task is seeded once; an older agent got through setup without it.
     case "$f" in "$ORIGIN_FILE"|tasks/initial-agent-setup.md) continue ;; esac
     o="$OLD/$f" n="$NEW/$f" a="$f"
+    if { [ -e "$a" ] || [ -L "$a" ]; } && git check-ignore -q -- "$f"; then
+        SKIPPED+=("$f (ignored local content stays untouched)")
+        continue
+    fi
     if [ -e "$o" ] || [ -L "$o" ]; then
         { [ -e "$n" ] || [ -L "$n" ]; } && same "$o" "$n" && continue  # template did not change it
     fi
