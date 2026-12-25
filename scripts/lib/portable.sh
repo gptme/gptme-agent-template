@@ -88,11 +88,16 @@ sys.exit(status if status >= 0 else 128 - status)
 ' "$@"
 }
 
-# The remote that the current branch belongs to: its own, else origin, else the
-# first one. Prints nothing when the workspace has none.
+# The remote that the current branch pushes to: its pushRemote, remote.pushDefault,
+# its fetch remote, else origin, else the first one. Prints nothing when the workspace has none.
 branch_remote() {
-    local remote
-    remote="$(git config --get "branch.$(git symbolic-ref --short -q HEAD).remote" || true)"
+    local branch remote
+    branch="$(git symbolic-ref --short -q HEAD || true)"
+    if [ -n "$branch" ]; then
+        remote="$(git config --get "branch.$branch.pushRemote" || true)"
+        [ -n "$remote" ] || remote="$(git config --get remote.pushDefault || true)"
+        [ -n "$remote" ] || remote="$(git config --get "branch.$branch.remote" || true)"
+    fi
     if [ -z "$remote" ] || [ "$remote" = . ]; then
         remote="$(git remote | grep -x origin || git remote | sed -n 1p)"
     fi
@@ -115,7 +120,8 @@ push_branch() {
     # Without an upstream the next run would pull nothing.
     git config --get "branch.$branch.merge" >/dev/null || set -- -u "$@"
     # Nobody is there to type a password: fail instead of waiting for one.
-    if ! output="$(GIT_TERMINAL_PROMPT=0 git push "$@" 2>&1)"; then
+    # Also prevent ssh from opening /dev/tty unless the caller set GIT_SSH_COMMAND.
+    if ! output="$(GIT_TERMINAL_PROMPT=0 GIT_SSH_COMMAND="${GIT_SSH_COMMAND:-ssh -o BatchMode=yes}" git push "$@" 2>&1)"; then
         log "WARNING: could not push $branch to $remote: $output"
         return 1
     fi

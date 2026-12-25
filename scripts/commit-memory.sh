@@ -98,10 +98,14 @@ while IFS= read -r -d '' entry; do
         commit_paths+=("$path")
         continue
     fi
-    # AD: staged add, then deleted on disk, never in HEAD. Skip it. git add
-    # would drop the index entry and fail the pathspec; git rm --cached would
-    # change the shared index without holding commit.lock.
-    if [[ "$code" == "AD" ]]; then
+    # AD/RD/CD: staged add/rename/copy whose destination was then deleted on disk.
+    # Skip it. git add would drop the index entry and fail the pathspec; git rm --cached
+    # would change the shared index without holding commit.lock.
+    if [[ "$code" == "AD" || "$code" == "RD" || "$code" == "CD" ]]; then
+        # R/C entries are followed by a second NUL-terminated source path token; discard it.
+        if [[ "${code:0:1}" == "R" || "${code:0:1}" == "C" ]]; then
+            IFS= read -r -d '' _ || true
+        fi
         continue
     fi
     add_files+=("$path")

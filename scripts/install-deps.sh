@@ -169,9 +169,17 @@ case $OS in
         check_cmd "shellcheck" "shellcheck" "brew install shellcheck" || true
         # Only git-safe-commit needs these two; the scheduled scripts do without.
         check_cmd "flock" "flock (for git-safe-commit)" "brew install flock" || true
-        # shellcheck disable=SC2016  # expanded by the bash under test
-        if bash -c '((BASH_VERSINFO[0] * 100 + BASH_VERSINFO[1] >= 404))'; then
-            echo -e "${GREEN}✓${NC} bash: $(bash -c 'echo "$BASH_VERSION"')"
+        bash44=""
+        for b in bash /opt/homebrew/bin/bash /usr/local/bin/bash; do
+            # shellcheck disable=SC2016  # expanded by the bash under test
+            if command -v "$b" >/dev/null 2>&1 && "$b" -c '((BASH_VERSINFO[0] * 100 + BASH_VERSINFO[1] >= 404))' 2>/dev/null; then
+                bash44="$b"
+                break
+            fi
+        done
+        if [ -n "$bash44" ]; then
+            # shellcheck disable=SC2016  # expanded by the bash under test
+            echo -e "${GREEN}✓${NC} bash: $("$bash44" -c 'echo "$BASH_VERSION"')"
         else
             echo -e "${RED}✗${NC} bash: 4.4 or newer not found (for git-safe-commit)"
             echo -e "  ${YELLOW}→ brew install bash${NC}"
