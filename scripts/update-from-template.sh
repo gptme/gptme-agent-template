@@ -230,7 +230,7 @@ blocked_parent() {
     return 1
 }
 merge() {  # three-way merge into the agent's copy
-    local f="$1" base="$OLD/$1" label="template ${OLD_REV:0:7}" ok=true rc=0
+    local f="$1" base="${2:-$OLD/$1}" label="template ${OLD_REV:0:7}" ok=true rc=0
     git merge-file -p -q -L yours -L "$label" -L "template ${NEW_REV:0:7}" \
         "$f" "$base" "$NEW/$f" > "$WORK/merged" || rc=$?
     # merge-file exits with the number of conflicts, at most 127; above that is
@@ -292,7 +292,12 @@ while IFS= read -r f; do
     else  # the template added it
         if [ ! -e "$a" ] && [ ! -L "$a" ]; then take "$f"; ADDED+=("$f")
         elif same "$a" "$n"; then continue
-        else SKIPPED+=("$f (the template added it; you already have your own, which stays)")
+        else
+            # An approximate --from may predate this file's introduction.
+            # Surface an add/add conflict rather than silently losing a repair
+            # when the recorded template revision advances.
+            : > "$WORK/empty-base"
+            merge "$f" "$WORK/empty-base"
         fi
     fi
 done < <({ list_files "$OLD"; list_files "$NEW"; } | sort -u)
@@ -378,6 +383,12 @@ OWN_TEMPLATE="$(origin_get own_template)"
 # An explicit --template is a choice to keep, not a one-off: the next run
 # would otherwise fall back to the template on GitHub.
 if [ -n "$TEMPLATE_ARG" ]; then RECORDED_URL="$TEMPLATE_ARG"; OWN_TEMPLATE=""; fi
+# Construct the name, as above: fork.sh replaces the literal template name.
+OFFICIAL_PATH="gptme/$(printf '%s-%s-%s' gptme agent template)"
+case "${RECORDED_URL%.git}" in
+    "https://github.com/$OFFICIAL_PATH"|"git@github.com:$OFFICIAL_PATH"|"ssh://git@github.com/$OFFICIAL_PATH")
+        RECORDED_URL="$DEFAULT_TEMPLATE" ;;
+esac
 if [ "$RECORDED_URL" = "$DEFAULT_TEMPLATE" ]; then
     RECORDED_URL=""
 elif [[ "$RECORDED_URL" == *"$(printf '%s-%s' gptme agent)"* ]]; then

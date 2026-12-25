@@ -74,7 +74,7 @@ def _setup(tmp_path: Path) -> tuple[dict[str, str], Path, Path]:
 
 
 def _update(
-    agent: Path, tpl: Path, env: dict[str, str]
+    agent: Path, tpl: Path | str, env: dict[str, str]
 ) -> subprocess.CompletedProcess[str]:
     return subprocess.run(
         ["bash", "scripts/update-from-template.sh", "--template", str(tpl)],
@@ -120,7 +120,7 @@ def test_update_is_one_commit_that_keeps_owner_changes(tmp_path: Path) -> None:
 def test_overlapping_change_is_marked_not_overwritten(tmp_path: Path) -> None:
     env, tpl, agent = _setup(tmp_path)
     _replace(agent / RUNNER, HEADER, "# my own runner")
-    # A file of the owner's own where the template adds one: it stays
+    # A file of the owner's own where the template adds one: an add/add conflict
     (agent / "scripts/new-helper.sh").write_text("mine\n")
     _git("add", "scripts/new-helper.sh", cwd=agent, env=env)
     _git("commit", "-qam", "my overlapping change", cwd=agent, env=env)
@@ -137,8 +137,8 @@ def test_overlapping_change_is_marked_not_overwritten(tmp_path: Path) -> None:
     assert _git("rev-parse", "HEAD", cwd=agent, env=env).strip() == head
     status = _git("status", "--porcelain", cwd=agent, env=env)
     assert "M  .template-origin" in status, status
-    assert (agent / "scripts/new-helper.sh").read_text() == "mine\n"
-    assert "scripts/new-helper.sh (the template added it; you already have" in out
+    assert "<<<<<<< yours\nmine\n" in (agent / "scripts/new-helper.sh").read_text()
+    assert "scripts/new-helper.sh" in out
 
 
 def test_refuses_a_dirty_checkout_and_asks_older_agents(tmp_path: Path) -> None:
@@ -491,3 +491,68 @@ def test_a_relative_template_path_is_read_from_where_the_user_stands(
     )
     assert result.returncode == 0, result.stdout + result.stderr
     assert f"url={tpl}" in (agent / ".template-origin").read_text()
+
+
+@pytest.mark.parametrize(
+    "address",
+    [
+        "https://github.com/gptme/gptme-agent-template",
+        "git@github.com:gptme/gptme-agent-template.git",
+    ],
+)
+def test_official_address_spellings_do_not_require_template_again(
+    tmp_path: Path, address: str
+) -> None:
+    env, tpl, agent = _setup(tmp_path)
+    config = Path(env["GIT_CONFIG_GLOBAL"])
+    with config.open("a") as f:
+        f.write(
+            f'\n[url "{tpl}"]\n  insteadOf = {address}\n'
+            "  insteadOf = https://github.com/gptme/gptme-agent-template.git\n"
+        )
+    result = _update(agent, address, env)
+    assert result.returncode == 0, result.stdout + result.stderr
+    record = (agent / ".template-origin").read_text()
+    assert "own_template=true" not in record, record
+    plain = subprocess.run(
+        ["bash", "scripts/update-from-template.sh"],
+        cwd=agent,
+        env=env,
+        stdin=subprocess.DEVNULL,
+        capture_output=True,
+        text=True,
+        timeout=300,
+    )
+    assert plain.returncode == 0, plain.stdout + plain.stderr
+
+
+def test_early_base_reports_existing_addition_as_a_conflict(tmp_path: Path) -> None:
+    env, tpl, agent = _setup(tmp_path)
+    early = _git("rev-parse", "HEAD~1", cwd=tpl, env=env).strip()
+    # The agent was actually forked after this helper was introduced, but its
+    # owner supplies a date before that introduction as the migration base.
+    helper = agent / "scripts/new-helper.sh"
+    helper.write_text("the version from my fork\n")
+    _git("add", "scripts/new-helper.sh", cwd=agent, env=env)
+    _git("commit", "-qm", "fork already included helper", cwd=agent, env=env)
+    result = subprocess.run(
+        [
+            "bash",
+            "scripts/update-from-template.sh",
+            "--template",
+            str(tpl),
+            "--from",
+            early,
+        ],
+        cwd=agent,
+        env=env,
+        stdin=subprocess.DEVNULL,
+        capture_output=True,
+        text=True,
+        timeout=300,
+    )
+    out = result.stdout + result.stderr
+    assert result.returncode == 2, out
+    assert "<<<<<<< yours" in helper.read_text(), out
+    assert "the version from my fork" in helper.read_text()
+    assert "CONFLICTS" in out
