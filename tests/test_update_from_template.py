@@ -12,6 +12,7 @@ import shutil
 import subprocess
 from pathlib import Path
 
+import pytest
 from test_fork_relative_target import _fork_env, _git
 
 TEMPLATE = Path(__file__).resolve().parents[1]
@@ -364,3 +365,36 @@ def test_a_removed_file_is_part_of_the_commit(tmp_path: Path) -> None:
     assert result.returncode == 0, result.stdout + result.stderr
     assert not (agent / "scripts/README.md").exists()
     assert _git("status", "--porcelain", cwd=agent, env=env) == ""
+
+
+@pytest.mark.parametrize(
+    "choice", ["Resolve the conflicts, then: ", "To give up instead: "]
+)
+def test_the_commands_shown_for_a_conflict_leave_other_work_alone(
+    tmp_path: Path, choice: str
+) -> None:
+    env, tpl, agent = _setup(tmp_path)
+    _replace(agent / RUNNER, HEADER, "# my own runner")
+    _git("commit", "-qam", "my overlapping change", cwd=agent, env=env)
+    before = _git("rev-parse", "HEAD^{tree}", cwd=agent, env=env)
+    result = _update(agent, tpl, env)
+    assert result.returncode == 2, result.stdout + result.stderr
+    (agent / "staged-notes.txt").write_text("another session's\n")
+    _git("add", "staged-notes.txt", cwd=agent, env=env)
+
+    command = result.stdout.split(choice)[1].splitlines()[0]
+    subprocess.run(["bash", "-c", command], cwd=agent, env=env, check=True)
+
+    assert _git("status", "--porcelain", cwd=agent, env=env) == "A  staged-notes.txt\n"
+    after = _git("rev-parse", "HEAD^{tree}", cwd=agent, env=env)
+    assert (after == before) == choice.startswith("To give up")
+
+
+def test_an_address_check_names_refuses_is_not_recorded(tmp_path: Path) -> None:
+    env, tpl, agent = _setup(tmp_path)
+    named = tmp_path / "gptme-agent-template"
+    tpl.rename(named)
+    result = _update(agent, named, env)
+    assert result.returncode == 0, result.stdout + result.stderr
+    assert "url=" not in (agent / ".template-origin").read_text()
+    assert f"--template {named}" in result.stdout

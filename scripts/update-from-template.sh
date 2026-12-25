@@ -357,6 +357,12 @@ RECORDED_URL="$(origin_get url)"
 # An explicit --template is a choice to keep, not a one-off: the next run
 # would otherwise fall back to the template on GitHub.
 if [ -n "$TEMPLATE_ARG" ]; then RECORDED_URL="$TEMPLATE_ARG"; fi
+if [ "$RECORDED_URL" = "$DEFAULT_TEMPLATE" ]; then
+    RECORDED_URL=""
+elif [[ "$RECORDED_URL" == *"$(printf '%s-%s' gptme agent)"* ]]; then
+    echo "Not recorded in $ORIGIN_FILE, because check-names refuses that name in an agent; pass it again next time: --template $RECORDED_URL"
+    RECORDED_URL=""
+fi
 {
     if [ -n "$RECORDED_URL" ]; then echo "url=$RECORDED_URL"; fi
     echo "revision=$NEW_REV"
@@ -380,8 +386,11 @@ done
 if [ ${#CONFLICTS[@]} -gt 0 ]; then
     git reset --quiet -- ${CONFLICTS[@]+"${CONFLICTS[@]}"}
     echo
-    echo "Resolve the conflicts, then: git add ${CONFLICTS[*]} && git commit -m \"$MSG\""
-    echo "To give up instead: git reset --hard HEAD && git submodule update"
+    # Both commands name the update's paths only, like the commit below.
+    PATHS_FILE="$(git rev-parse --git-path template-update-paths)"
+    printf '%s\n' "${OURS[@]}" > "$PATHS_FILE"
+    echo "Resolve the conflicts, then: git commit -m \"$MSG\" --pathspec-from-file=$PATHS_FILE"
+    echo "To give up instead: git restore --source=HEAD --staged --worktree --pathspec-from-file=$PATHS_FILE && git submodule update"
     exit 2
 fi
 if git diff --cached --quiet -- "${OURS[@]}"; then
