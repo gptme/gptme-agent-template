@@ -434,14 +434,13 @@ for f in "${TOUCHED[@]}"; do
     fi
 done
 # A file that turned into a directory: git commit refuses its name and takes the
-# paths below it, git restore takes its name and refuses the paths below it.
-COMMIT=() RESTORE=()
+# paths below it.
+COMMIT=()
 for f in "${OURS[@]}"; do
-    replaced=false below=false
+    replaced=false
     for r in ${REPLACED[@]+"${REPLACED[@]}"}; do
-        case "$f" in "$r") replaced=true ;; "$r"/*) below=true ;; esac
+        if [ "$f" = "$r" ]; then replaced=true; fi
     done
-    $below || RESTORE+=("$f")
     if ! { $replaced && [ -d "$f" ]; }; then COMMIT+=("$f"); fi
 done
 if [ ${#CONFLICTS[@]} -gt 0 ]; then
@@ -451,11 +450,18 @@ if [ ${#CONFLICTS[@]} -gt 0 ]; then
     # Absolute, and paths from the top: they also work from a subdirectory.
     PATHS_FILE="$(git rev-parse --absolute-git-dir)/template-update-paths"
     printf ':(top,literal)%s\n' "${COMMIT[@]}" > "$PATHS_FILE"
-    printf ':(top,literal)%s\n' "${RESTORE[@]}" > "$PATHS_FILE-restore"
     PATHS_FILE_Q="$(printf '%q' "$PATHS_FILE")"
-    RESTORE_FILE_Q="$(printf '%q' "$PATHS_FILE-restore")"
+    GIVE_UP="git restore --source=HEAD --staged --worktree --pathspec-from-file=$PATHS_FILE_Q"
+    # Where a directory took a file's place, the file comes back once the paths
+    # above emptied it. Restoring it over other files would delete them.
+    for r in ${REPLACED[@]+"${REPLACED[@]}"}; do
+        [ -d "$r" ] || continue
+        back="git restore --source=HEAD --staged --worktree -- $(printf '%q' ":(top,literal)$r")"
+        kept="Not restored, it holds other files: $r. Move them away, then: $back"
+        GIVE_UP+=" && { test ! -e $(printf '%q' "$AGENT_DIR/$r") || { echo $(printf '%q' "$kept") >&2; false; }; } && $back"
+    done
     echo "Resolve the conflicts, then: git commit -m \"$MSG\" --pathspec-from-file=$PATHS_FILE_Q"
-    echo "To give up instead: git restore --source=HEAD --staged --worktree --pathspec-from-file=$RESTORE_FILE_Q && git submodule update"
+    echo "To give up instead: $GIVE_UP && git submodule update"
     exit 2
 fi
 if git diff --cached --quiet -- "${OURS[@]}"; then

@@ -694,6 +694,31 @@ def test_add_add_keeps_the_owners_executable_bit(tmp_path: Path) -> None:
     assert helper.stat().st_mode & 0o111 == 0
 
 
+def test_giving_up_keeps_other_files_in_the_new_directory(tmp_path: Path) -> None:
+    env, tpl, agent = _setup(tmp_path)
+    _replace(agent / RUNNER, HEADER, "# my own runner")
+    _git("commit", "-qam", "my overlapping change", cwd=agent, env=env)
+    target = "scripts/README.md"
+    _git("rm", "-q", target, cwd=tpl, env=env)
+    (tpl / target).mkdir()
+    (tpl / target / "index.md").write_text("split up\n")
+    _git("add", target, cwd=tpl, env=env)
+    _git("commit", "-qm", "split", cwd=tpl, env=env)
+    result = _update(agent, tpl, env)
+    assert result.returncode == 2, result.stdout + result.stderr
+    (agent / target / "notes.md").write_text("another session's\n")
+    _git("add", f"{target}/notes.md", cwd=agent, env=env)
+
+    give_up = result.stdout.split("To give up instead: ")[1].splitlines()[0]
+    stopped = subprocess.run(
+        ["bash", "-c", give_up], cwd=agent, env=env, capture_output=True, text=True
+    )
+
+    assert stopped.returncode != 0
+    assert "it holds other files" in stopped.stderr
+    assert (agent / target / "notes.md").read_text() == "another session's\n"
+
+
 def test_fork_of_an_unpacked_template_records_no_revision(tmp_path: Path) -> None:
     env = _fork_env(tmp_path)
     home = tmp_path / "versioned-home"
