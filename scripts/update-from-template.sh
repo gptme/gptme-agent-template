@@ -320,6 +320,7 @@ if [ -n "$NEW_PIN" ] && [ "$OLD_PIN" != "$NEW_PIN" ] && [ "$MY_PIN" != "$NEW_PIN
     if [ "$MY_PIN" = "$OLD_PIN" ] && $DRY_RUN; then
         CONTRIB_NOTE="gptme-contrib: ${OLD_PIN:0:7} -> ${NEW_PIN:0:7}"
     elif [ "$MY_PIN" = "$OLD_PIN" ] \
+        && [ -e gptme-contrib/.git ] \
         && { git -C gptme-contrib cat-file -e "$NEW_PIN^{commit}" || git -C gptme-contrib fetch --quiet origin; } 2>/dev/null \
         && git -C gptme-contrib checkout --quiet "$NEW_PIN" 2>/dev/null; then
         CONTRIB_NOTE="gptme-contrib: ${OLD_PIN:0:7} -> ${NEW_PIN:0:7}"
