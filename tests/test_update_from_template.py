@@ -2,12 +2,13 @@
 takes a later one in a single commit, keeps its owner's changes, and
 `git revert` brings the old state back.
 
-The template is a clone of this checkout's HEAD, with one more commit standing
-in for later repairs; gptme-contrib is the offline stub of the fork tests.
+The template is a clone of this checkout's HEAD plus the two scripts as they are
+on disk, with one more commit standing in for later repairs; gptme-contrib is the offline stub of the fork tests.
 """
 
 from __future__ import annotations
 
+import shutil
 import subprocess
 from pathlib import Path
 
@@ -36,6 +37,10 @@ def _setup(tmp_path: Path) -> tuple[dict[str, str], Path, Path]:
     env = _fork_env(tmp_path)
     tpl = tmp_path / "template"
     _git("clone", "-q", str(TEMPLATE), str(tpl), cwd=tmp_path, env=env)
+    # A clone has only what is committed; test the scripts as they are on disk.
+    for script in ("scripts/fork.sh", "scripts/update-from-template.sh"):
+        shutil.copy(TEMPLATE / script, tpl / script)
+    _git("commit", "-q", "--allow-empty", "-am", "on disk", cwd=tpl, env=env)
     agent = tmp_path / "work" / "rover"
     agent.parent.mkdir()
     fork = subprocess.run(
