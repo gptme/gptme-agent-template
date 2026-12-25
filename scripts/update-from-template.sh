@@ -322,7 +322,14 @@ if [ ! -e tasks/initial-agent-setup.md ] && [ -f gptme.toml ] \
     && grep -q 'tasks/initial-agent-setup.md' gptme.toml \
     && ! printf '%s\n' ${CONFLICTS[@]+"${CONFLICTS[@]}"} | grep -qx gptme.toml; then
     if ! $DRY_RUN; then
-        sed -i.bak '/tasks\/initial-agent-setup\.md/d' gptme.toml && rm -f gptme.toml.bak
+        # Take out the array element, not the line: an owner may have written
+        # the array on one line, and a whole-line delete would drop the rest.
+        perl -0pi -e '
+            s{^[ \t]*"tasks/initial-agent-setup\.md"[ \t]*,?[ \t]*(?:\#[^\n]*)?\n}{}mg;
+            s{"tasks/initial-agent-setup\.md"[ \t]*,[ \t]*}{}g;
+            s{[ \t]*,[ \t]*"tasks/initial-agent-setup\.md"}{}g;
+            s{"tasks/initial-agent-setup\.md"}{}g;
+        ' gptme.toml
         TOUCHED+=(gptme.toml)
     fi
     echo "gptme.toml: dropped the prompt entry for the setup task you no longer have"

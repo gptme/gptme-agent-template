@@ -269,6 +269,31 @@ def test_setup_task_reference_is_dropped_when_the_owner_deleted_it(
     assert "tasks/initial-agent-setup.md" not in (agent / "gptme.toml").read_text(), out
 
 
+def test_setup_task_cleanup_keeps_the_rest_of_a_compact_files_array(
+    tmp_path: Path,
+) -> None:
+    """The owner wrote `files = [...]` on one line: only the setup entry goes."""
+    env, tpl, agent = _setup(tmp_path)
+    toml = agent / "gptme.toml"
+    text = toml.read_text()
+    start = text.index("files = [")
+    end = text.index("\n]", start) + 2
+    toml.write_text(
+        text[:start]
+        + 'files = ["README.md", "tasks/initial-agent-setup.md", "ABOUT.md"]'
+        + text[end:]
+    )
+    _git("rm", "-q", "tasks/initial-agent-setup.md", cwd=agent, env=env)
+    _git("commit", "-qam", "setup done, compact files", cwd=agent, env=env)
+
+    result = _update(agent, tpl, env)
+    out = result.stdout + result.stderr
+    assert result.returncode == 0, out
+    after = toml.read_text()
+    assert 'files = ["README.md", "ABOUT.md"]' in after, out
+    assert "initial-agent-setup" not in after, out
+
+
 def test_two_overlaps_in_one_file_are_both_marked(tmp_path: Path) -> None:
     """git merge-file exits with the number of conflicts, not with 1."""
     env, tpl, agent = _setup(tmp_path)
