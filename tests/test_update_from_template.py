@@ -196,9 +196,13 @@ def test_unrelated_writes_are_not_committed(tmp_path: Path) -> None:
 
 
 def test_executable_bit_repair_is_applied(tmp_path: Path) -> None:
-    """A repair that only makes a file executable is still a repair."""
+    """A repair that only makes a file executable is still a repair.
+
+    Any file works: the executable bit is the only difference, and fork.sh
+    copies this one into the agent.
+    """
     env, tpl, agent = _setup(tmp_path)
-    target = "tests/test_agent_msg_run.py"
+    target = "scripts/README.md"
     assert not (agent / target).stat().st_mode & 0o111
     (tpl / target).chmod(0o755)
     _git("add", target, cwd=tpl, env=env)
