@@ -13,6 +13,16 @@ COMMIT_MEMORY="$SCRIPT_DIR/commit-memory.sh"
 PASS=0
 FAIL=0
 
+# commit-memory.sh uses git-safe-commit only where flock exists. The stubs below
+# don't call it, so a stand-in keeps those tests on that route on every machine.
+if ! command -v flock >/dev/null 2>&1; then
+    SHIMS="$(mktemp -d)"
+    trap 'rm -rf "$SHIMS"' EXIT
+    printf '#!/bin/sh\nexit 0\n' >"$SHIMS/flock"
+    chmod +x "$SHIMS/flock"
+    PATH="$SHIMS:$PATH"
+fi
+
 run_test() {
     local name="$1"
     local fn="$2"

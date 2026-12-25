@@ -85,13 +85,16 @@ if { [ -n "$EXPECTED" ] || [ "${#PENDING_RAW[@]}" -gt 0 ]; } && [ "${#PENDING_RA
 fi
 # Rows that pass are also name-checked: the generated shape, and a file in the
 # inbox. Anything else would reach path joins, counters and the prompt unchecked.
-# gptmail keeps Unicode letters in the sender and subject, and [A-Za-z] misses
-# them depending on the locale, so exclude what a name cannot contain instead:
-# whitespace, control characters and punctuation other than - and _. The locale
-# is pinned because under C the bytes of invisible characters pass these classes.
+# gptmail keeps Unicode letters in the sender and subject, so allow letters, marks
+# and digits of any script, - and _. In python3, because what [[:punct:]] matches
+# depends on the locale, and a Mac has no C.UTF-8: invisible characters would pass.
 is_message_name() {
-    local LC_ALL=C.UTF-8
-    [[ "$1" =~ ^[0-9]{8}-[0-9]{6}-[0-9]{6}-([^[:space:][:cntrl:][:punct:]]|[-_])+\.md$ ]]
+    python3 -X utf8 -c '
+import re, sys, unicodedata
+match = re.fullmatch(r"[0-9]{8}-[0-9]{6}-[0-9]{6}-(.+)\.md", sys.argv[1])
+ok = match and all(c in "-_" or unicodedata.category(c)[0] in "LMN" for c in match[1])
+sys.exit(not ok)
+' "$1"
 }
 PENDING=()
 for p in ${PENDING_RAW[@]+"${PENDING_RAW[@]}"}; do

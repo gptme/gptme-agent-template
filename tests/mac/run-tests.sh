@@ -74,7 +74,9 @@ check() { # check NAME COMMAND...: run a test function, print its log on failure
         FAILED=$((FAILED + 1))
     fi
 }
-on_github() { git -C "$REMOTE" log --format=%s main | grep -qx "docs: $1"; }
+# No `git log | grep -q`: grep stops reading at the match, and with pipefail the
+# broken pipe would count as a failure.
+on_github() { [ -n "$(git -C "$REMOTE" log --format=%s -F --grep="docs: $1" main)" ]; }
 gptme_run() { FORCE_SESSION=1 "$AGENT/scripts/runs/autonomous/autonomous-run.sh" </dev/null; }
 cc_run() { FORCE_SESSION=1 "$AGENT/scripts/runs/autonomous/autonomous-run-cc.sh" "$@" </dev/null; }
 msg_run() { "$AGENT/scripts/runs/agent-msg/agent-msg-run.sh" </dev/null; }
@@ -112,6 +114,18 @@ cc_timeout() {
     echo "exit $rc after $((SECONDS - start))s"
     [ "$rc" -eq 124 ] && [ $((SECONDS - start)) -lt 30 ] && ! pgrep -f "sleep 47"
 }
+cc_stop_ends_the_session() {
+    # launchd signals the script only, not the session it started.
+    local runner rc=0 start=$SECONDS _
+    rm -f "$HOME/prompt.txt"
+    MODEL_SLEEP=48 FORCE_SESSION=1 "$AGENT/scripts/runs/autonomous/autonomous-run-cc.sh" </dev/null &
+    runner=$!
+    for _ in $(seq 1 100); do pgrep -f "sleep 48" >/dev/null && break; sleep 0.2; done
+    kill -TERM "$runner"
+    wait "$runner" || rc=$?
+    echo "exit $rc after $((SECONDS - start))s"
+    [ "$rc" -eq 143 ] && [ $((SECONDS - start)) -lt 30 ] && ! pgrep -f "sleep 48"
+}
 cc_refuses_second_run() {
     local rc=0
     hold /tmp/macagent-autonomous.lock
@@ -135,6 +149,12 @@ one_message() {
     MODEL_JOURNAL=0 msg_run || return 1
     grep -q "pickup_s=[0-9]" "$LOG" || { echo "no pickup time"; return 1; }
     [ "$(cat "$AGENT"/state/agent-msg/attempts/*sender-hello.md)" = 1 ]
+}
+message_names() {
+    message 20261225-010203-000001-sender-Grüße
+    message "20261225-010204-000001-sender-$(printf 'a\342\200\256b')" # U+202E, invisible
+    MODEL_JOURNAL=0 msg_run || return 1
+    grep -q "dispatch: msg=.*Gr" "$LOG" && [ "$(grep -c "dispatch: msg=" "$LOG")" -eq 1 ]
 }
 messages_one_at_a_time() {
     message 20261225-010203-000001-sender-one
@@ -172,11 +192,13 @@ check "gptme runner: a session runs and its journal reaches GitHub" gptme_sessio
 check "Claude Code runner: a session runs and its journal reaches GitHub" cc_session
 check "Claude Code runner: a second session on the same day" cc_second_session_same_day
 check "Claude Code runner: the time limit ends the session" cc_timeout
+check "Claude Code runner: a stop ends the session too" cc_stop_ends_the_session
 check "Claude Code runner: refuses to run beside another run" cc_refuses_second_run
 check "gptme runner: a failed push is in the log and the next prompt" failed_push_is_told gptme_run
 check "Claude Code runner: a failed push is in the log and the next prompt" failed_push_is_told cc_run
 check "message runner: nothing pending" no_message
 check "message runner: one message starts one session" one_message
+check "message runner: takes Unicode letters, refuses invisible characters" message_names
 check "message runner: after a timeout, one message at a time" messages_one_at_a_time
 check "message runner: waits while another session runs" message_slot_occupied
 check "commit-memory: a new memory is committed" memory_is_committed

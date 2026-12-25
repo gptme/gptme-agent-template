@@ -48,7 +48,9 @@ run_with_timeout() {
 import os, signal, subprocess, sys
 
 try:
-    limit = float(sys.argv[1])
+    text = sys.argv[1]
+    unit = {"s": 1, "m": 60, "h": 3600, "d": 86400}.get(text[-1:])
+    limit = float(text[:-1]) * unit if unit else float(text)
     if not 0 <= limit < float("inf"):
         raise ValueError
 except ValueError:

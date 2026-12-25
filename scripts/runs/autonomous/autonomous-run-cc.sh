@@ -414,26 +414,45 @@ unset CLAUDE_CODE_ENTRYPOINT 2>/dev/null || true
 # on a non-zero exit (timeout=124, or claude erroring). Without this guard the
 # timeout branch and the git-push safety net below are unreachable on exactly the
 # failing runs we most want them to handle.
-# From here on a stop must not skip the push below: systemd signals the session
-# too, and the script carries on once it has ended. Remember the signal and die
-# from it after the push, so systemd still sees a clean stop.
+# From here on a stop must not skip the push below: pass it on to the session,
+# carry on once that has ended, and die from the signal after the push, so systemd
+# still sees a clean stop. systemd signals the session itself too, launchd doesn't.
+# The session runs in the background because bash runs a trap only after a
+# foreground command has ended.
 SESSION_STOP=
+SESSION_PID=
+STOPS=0
 # shellcheck disable=SC2317  # Called by trap, not directly
-note_stop() { SESSION_STOP="$1 $2"; }
+note_stop() {
+    SESSION_STOP="$1 $2"
+    STOPS=$((STOPS + 1))
+    [ -z "$SESSION_PID" ] || pkill "-$1" -P "$SESSION_PID" || true
+}
 trap 'note_stop HUP 1' HUP
 trap 'note_stop INT 2' INT
 trap 'note_stop TERM 15' TERM
-EXIT_CODE=0
-run_with_timeout "$SCRIPT_TIMEOUT" bash -c 'exec 8>&- "$@"' _ claude -p \
-    --dangerously-skip-permissions \
-    --model "$MODEL" \
-    ${SESSION_ID_ARGS[@]+"${SESSION_ID_ARGS[@]}"} \
-    --append-system-prompt-file "$SYSPROMPT_FILE" \
-    "$PROMPT" </dev/null || EXIT_CODE=$?
+(
+    trap ':' HUP INT TERM PIPE # outlive a stop, to report how the session ended
+    run_with_timeout "$SCRIPT_TIMEOUT" bash -c 'exec 8>&- "$@"' _ claude -p \
+        --dangerously-skip-permissions \
+        --model "$MODEL" \
+        ${SESSION_ID_ARGS[@]+"${SESSION_ID_ARGS[@]}"} \
+        --append-system-prompt-file "$SYSPROMPT_FILE" \
+        "$PROMPT"
+) </dev/null &
+SESSION_PID=$!
+# A signal ends `wait` early: wait again until it returns without one.
+while :; do
+    EXIT_CODE=0
+    seen=$STOPS
+    wait "$SESSION_PID" || EXIT_CODE=$?
+    [ "$STOPS" -ne "$seen" ] || break
+done
+SESSION_PID=
 
-if [ $EXIT_CODE -eq 124 ]; then
+if [ "$EXIT_CODE" -eq 124 ]; then
     log "Session timed out after ${SCRIPT_TIMEOUT}s"
-elif [ $EXIT_CODE -ne 0 ]; then
+elif [ "$EXIT_CODE" -ne 0 ]; then
     log "ERROR: session failed (exit $EXIT_CODE)"
     # Do not leave the journal reserved above behind when nothing was written to it.
     if [ "$JOURNAL_RESERVED" = 1 ] && [ ! -s "$AGENT_JOURNAL_PATH" ]; then
@@ -455,4 +474,4 @@ if [ -n "$SESSION_STOP" ]; then
     trap - "$1"
     kill -s "$1" $$
 fi
-exit $EXIT_CODE
+exit "$EXIT_CODE"
