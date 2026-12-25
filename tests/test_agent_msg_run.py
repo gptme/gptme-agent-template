@@ -359,6 +359,33 @@ def test_message_that_breaks_its_session_does_not_starve_others(
     assert all(name in fine for name in others), fine
 
 
+def test_new_messages_do_not_keep_an_older_one_waiting(tmp_path: Path) -> None:
+    old, slow = [f"20261117-12000{i}-000001-erik-Hello.md" for i in (0, 1)]
+    w = _workspace(tmp_path, [old, slow])
+    _exe(tmp_path / "claude", f'echo "$@" >> "{w["launches"]}.args"\nexit 1\n')
+    state = tmp_path / "state"
+    state.mkdir()
+    (state / "one-at-a-time").write_text("")
+    turns = []
+    pending = [old, slow]
+    for i in range(6):
+        (tmp_path / "launches.log.args").unlink(missing_ok=True)
+        (state / "failures").unlink(missing_ok=True)
+        assert _run(w).returncode == 1
+        args = (tmp_path / "launches.log.args").read_text()
+        turns += [m for m in pending if m in args]
+        # One more message arrives before every run.
+        pending.append(f"20261117-1201{i:02}-000001-erik-Hello.md")
+        (tmp_path / "ws" / "messages" / "inbox" / pending[-1]).write_text("body\n")
+        rows = "".join(f"  {f}  from erik: Hello\\n" for f in pending)
+        _exe(
+            tmp_path / "gptmail",
+            f"printf '{len(pending)} message(s) awaiting reply:\\n{rows}'\n",
+        )
+    assert len(turns) == 6
+    assert turns[:4] == [old, slow, old, slow]
+
+
 def test_one_at_a_time_ends_when_the_inbox_is_empty(tmp_path: Path) -> None:
     w = _workspace(tmp_path, [])
     marker = tmp_path / "state" / "one-at-a-time"
@@ -386,6 +413,34 @@ def test_stopped_session_leaves_attempts_unchanged(tmp_path: Path) -> None:
     run.terminate()
     assert run.wait(timeout=15) != 0
     assert not (tmp_path / "state" / "attempts" / MSG).exists()
+
+
+@pytest.mark.parametrize("how", ["claude missing", "stopped"])
+def test_turn_is_kept_when_no_session_ran(tmp_path: Path, how: str) -> None:
+    first, *rest = [f"20261117-12000{i}-000001-erik-Hello.md" for i in range(3)]
+    w = _workspace(tmp_path, [first, *rest])
+    marker = tmp_path / "state" / "one-at-a-time"
+    marker.parent.mkdir()
+    marker.write_text("")
+    if how == "claude missing":
+        w["env"]["CLAUDE_BIN"] = str(tmp_path / "no-such-claude")
+        assert _run(w).returncode == 127
+    else:
+        ready = tmp_path / "ready"
+        _exe(tmp_path / "claude", f"touch '{ready}'; exec sleep 5\n")
+        run = subprocess.Popen(
+            ["bash", str(w["script"])],
+            env=w["env"],
+            stdout=subprocess.DEVNULL,
+            start_new_session=True,
+        )
+        for _ in range(100):
+            if ready.exists():
+                break
+            time.sleep(0.1)
+        run.terminate()
+        assert run.wait(timeout=15) != 0
+    assert marker.read_text().split() == [first, *rest]
 
 
 def _quota_gate(tmp_path: Path, allow: bool) -> Path:

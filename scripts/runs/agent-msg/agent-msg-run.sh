@@ -131,18 +131,21 @@ if [ "${#DISPATCH[@]}" -eq 0 ]; then
     exit 0
 fi
 
-# A batch timed out or kept failing, maybe because of one message. Take turns by
-# file name, starting after the one tried last (its name is in the file), so
-# that message cannot hold up the others.
+# A batch timed out or kept failing, maybe because of one message. Take turns in
+# rounds, oldest first, so that message cannot hold up the others. The file lists
+# who still has a turn in this round; messages that arrive meanwhile wait for the
+# next one, so a steady stream of them cannot hold up an older message either.
+ROUND=()
 if [ -f "$STATE_DIR/one-at-a-time" ]; then
-    LAST="$(cat "$STATE_DIR/one-at-a-time")"
-    FIRST=""
-    NEXT=""
-    for p in "${DISPATCH[@]}"; do
-        if [ -z "$FIRST" ] || [[ "$p" < "$FIRST" ]]; then FIRST="$p"; fi
-        if [[ "$p" > "$LAST" ]] && { [ -z "$NEXT" ] || [[ "$p" < "$NEXT" ]]; }; then NEXT="$p"; fi
-    done
-    DISPATCH=("${NEXT:-$FIRST}")
+    while IFS= read -r name; do
+        for p in "${DISPATCH[@]}"; do
+            if [ "$p" = "$name" ]; then ROUND+=("$p"); fi
+        done
+    done <"$STATE_DIR/one-at-a-time"
+    if [ "${#ROUND[@]}" -eq 0 ]; then
+        mapfile -t ROUND < <(printf '%s\n' "${DISPATCH[@]}" | LC_ALL=C sort)
+    fi
+    DISPATCH=("${ROUND[0]}")
 fi
 
 # --- Backoff after failed sessions -----------------------------------------
@@ -188,6 +191,7 @@ fi
 SYSPROMPT_FILE=""
 OWN_AUTONOMOUS_LOCK=0
 SESSION_RUNNING=0
+ROUND_WRITTEN=0
 # PREV remembers each pre-launch count, so a session that handled nothing can
 # put the counters back.
 declare -A PREV=()
@@ -201,11 +205,19 @@ restore_attempts() {
         fi
     done
 }
+# When no session ran, the message whose turn it was keeps it.
+restore_round() {
+    [ "$ROUND_WRITTEN" -eq 1 ] && printf '%s\n' "${ROUND[@]}" >"$STATE_DIR/one-at-a-time"
+    return 0
+}
 # shellcheck disable=SC2317  # called by the EXIT trap
 cleanup() {
     [ -n "$SYSPROMPT_FILE" ] && rm -f "$SYSPROMPT_FILE"
     # Stopped mid-session (systemctl stop, shutdown).
-    [ "$SESSION_RUNNING" -eq 1 ] && restore_attempts
+    if [ "$SESSION_RUNNING" -eq 1 ]; then
+        restore_attempts
+        restore_round
+    fi
     # Clear only a PID this run wrote, and truncate rather than delete, as
     # autonomous-run-cc.sh does. Exiting closes fd 8 and releases the flock.
     if [ "$OWN_AUTONOMOUS_LOCK" -eq 1 ] && [ "$(cat "$AUTONOMOUS_LOCKFILE" 2>/dev/null)" = "$$" ]; then
@@ -259,7 +271,8 @@ for p in "${DISPATCH[@]}"; do
 done
 
 if [ -f "$STATE_DIR/one-at-a-time" ]; then
-    echo "${DISPATCH[0]}" >"$STATE_DIR/one-at-a-time"
+    printf '%s\n' "${ROUND[@]:1}" >"$STATE_DIR/one-at-a-time"
+    ROUND_WRITTEN=1
 fi
 
 # --- Launch ----------------------------------------------------------------
@@ -327,6 +340,7 @@ case "$EXIT_CODE" in
         # 126/127: the shim cannot run $CLAUDE_BIN (not executable / not found).
         # Free to retry, so no backoff: a repaired install works at once.
         restore_attempts
+        restore_round
         log "ERROR: could not start '$CLAUDE_BIN' (exit: $EXIT_CODE); no session ran and attempt counters restored"
         exit "$EXIT_CODE"
         ;;
