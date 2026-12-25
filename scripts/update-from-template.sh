@@ -238,8 +238,12 @@ merge() {  # three-way merge into the agent's copy
     if ! $DRY_RUN; then
         # A new file, not a rewrite in place: this very script may be the one
         # being merged, and bash keeps reading it while it runs.
+        # The owner's executable bit, unless the template changed it.
         local exe=false
         [ -x "$f" ] && exe=true
+        if [ "$(exec_bit "$base")" != "$(exec_bit "$NEW/$f")" ]; then
+            if [ -x "$NEW/$f" ]; then exe=true; else exe=false; fi
+        fi
         rm -f "$f"
         cp "$WORK/merged" "$f"
         if $exe; then chmod +x "$f"; fi
@@ -291,7 +295,8 @@ NEW_PIN="$(tgit ls-tree "$NEW_REV" gptme-contrib | awk '{print $3}')"
 MY_PIN="$(git ls-files -s gptme-contrib | awk '{print $2}')"
 if [ -n "$NEW_PIN" ] && [ "$OLD_PIN" != "$NEW_PIN" ] && [ "$MY_PIN" != "$NEW_PIN" ]; then
     if [ "$MY_PIN" = "$OLD_PIN" ] && ! $DRY_RUN \
-        && (git -C gptme-contrib fetch --quiet origin && git -C gptme-contrib checkout --quiet "$NEW_PIN") 2>/dev/null; then
+        && { git -C gptme-contrib cat-file -e "$NEW_PIN^{commit}" || git -C gptme-contrib fetch --quiet origin; } 2>/dev/null \
+        && git -C gptme-contrib checkout --quiet "$NEW_PIN" 2>/dev/null; then
         CONTRIB_NOTE="gptme-contrib: ${OLD_PIN:0:7} -> ${NEW_PIN:0:7}"
         TOUCHED+=(gptme-contrib)
     else
@@ -363,11 +368,13 @@ MSG="chore: update from template ${OLD_REV:0:7}..${NEW_REV:0:7}"
 # Stage only what this update touched: another session may write to the same
 # checkout while the renders run, and the commit (and its revert) is the update's.
 TOUCHED+=("$ORIGIN_FILE")
+OURS=()
 for f in "${TOUCHED[@]}"; do
     # git add fails on an ignored path, and on one that is gone and was never tracked
     if git check-ignore -q -- "$f"; then continue; fi
     if [ -e "$f" ] || [ -L "$f" ] || git ls-files --error-unmatch -- "$f" >/dev/null 2>&1; then
         git add -- "$f"
+        OURS+=("$f")
     fi
 done
 if [ ${#CONFLICTS[@]} -gt 0 ]; then
@@ -377,10 +384,11 @@ if [ ${#CONFLICTS[@]} -gt 0 ]; then
     echo "To give up instead: git reset --hard HEAD && git submodule update"
     exit 2
 fi
-if git diff --cached --quiet; then
+if git diff --cached --quiet -- "${OURS[@]}"; then
     echo "Nothing to commit."
     exit 0
 fi
-git commit --quiet -m "$MSG" || { echo "The commit was refused (a hook?); the update is staged: fix it, then git commit -m \"$MSG\"" >&2; exit 1; }
+# Only these paths: the index may hold what another session staged meanwhile.
+git commit --quiet -m "$MSG" -- "${OURS[@]}" || { echo "The commit was refused (a hook?); the update is staged: fix it, then git commit -m \"$MSG\"" >&2; exit 1; }
 echo
 echo "Committed $(git rev-parse --short HEAD) \"$MSG\". To undo it: git revert HEAD && git submodule update"

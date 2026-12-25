@@ -192,12 +192,17 @@ def test_unrelated_writes_are_not_committed(tmp_path: Path) -> None:
         lines.append(line)
         if "Rendering both revisions" in line:
             (agent / "local-notes.txt").write_text("another session's work\n")
+            (agent / "staged-notes.txt").write_text("staged by it\n")
+            _git("add", "staged-notes.txt", cwd=agent, env=env)
     rc = proc.wait(timeout=600)
     out = "".join(lines)
     assert rc == 0, out
     assert (agent / "local-notes.txt").exists(), out
     committed = _git("show", "--name-only", "--format=", "HEAD", cwd=agent, env=env)
     assert "local-notes.txt" not in committed, committed
+    assert "staged-notes.txt" not in committed, committed
+    status = _git("status", "--porcelain", cwd=agent, env=env)
+    assert "A  staged-notes.txt" in status, status
 
 
 def test_executable_bit_repair_is_applied(tmp_path: Path) -> None:
@@ -331,3 +336,31 @@ def test_an_edited_change_list_entry_keeps_its_heading(tmp_path: Path) -> None:
     notes = out[out.index("Change list entries since") :]
     assert "And run it once." in notes[notes.index(heading) :], out
     assert notes.count("  ## ") == 2, out  # the new entry and the edited one
+
+
+def test_executable_bit_repair_reaches_a_file_the_owner_edited(tmp_path: Path) -> None:
+    env, tpl, agent = _setup(tmp_path)
+    target = "scripts/README.md"
+    with (agent / target).open("a") as f:
+        f.write("\nmine\n")
+    _git("commit", "-qam", "my line", cwd=agent, env=env)
+    (tpl / target).chmod(0o755)
+    _git("commit", "-qam", "make it runnable", cwd=tpl, env=env)
+
+    result = _update(agent, tpl, env)
+    out = result.stdout + result.stderr
+    assert result.returncode == 0, out
+    assert (agent / target).stat().st_mode & 0o111, out
+    assert (agent / target).read_text().endswith("\nmine\n")
+
+
+def test_a_removed_file_is_part_of_the_commit(tmp_path: Path) -> None:
+    env, tpl, agent = _setup(tmp_path)
+    assert (agent / "scripts/README.md").exists()
+    _git("rm", "-q", "scripts/README.md", cwd=tpl, env=env)
+    _git("commit", "-qm", "gone", cwd=tpl, env=env)
+
+    result = _update(agent, tpl, env)
+    assert result.returncode == 0, result.stdout + result.stderr
+    assert not (agent / "scripts/README.md").exists()
+    assert _git("status", "--porcelain", cwd=agent, env=env) == ""
