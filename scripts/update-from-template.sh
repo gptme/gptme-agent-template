@@ -44,6 +44,13 @@ while [[ $# -gt 0 ]]; do
     esac
 done
 
+# A relative directory means relative to where the user stands, not to the
+# repository root we move to next.
+if [ -n "$TEMPLATE_ARG" ] && [ -d "$TEMPLATE_ARG" ]; then
+    TEMPLATE="$(CDPATH='' cd -- "$TEMPLATE_ARG" && pwd)"
+    TEMPLATE_ARG="$TEMPLATE"
+fi
+
 AGENT_DIR="$(git rev-parse --show-toplevel)"
 cd "$AGENT_DIR"
 ORIGIN_FILE=".template-origin"
@@ -61,6 +68,10 @@ fi
 # copies, this one included, so the default address is assembled at run time.
 DEFAULT_TEMPLATE="https://github.com/gptme/$(printf '%s-%s-%s' gptme agent template).git"
 TEMPLATE="${TEMPLATE:-$(origin_get url)}"
+if [ -z "$TEMPLATE" ] && [ "$(origin_get own_template)" = true ]; then
+    echo "Error: this agent was updated from a template of your own, whose address is not recorded; pass --template (or --template $DEFAULT_TEMPLATE to go back)." >&2
+    exit 1
+fi
 TEMPLATE="${TEMPLATE:-$DEFAULT_TEMPLATE}"
 
 NAME="$(origin_get name)"
@@ -363,17 +374,21 @@ $DRY_RUN && { echo; echo "Dry run: nothing written."; exit 0; }
 # The address is kept only when someone wrote one in: the default would trip
 # the check-names hook, which refuses the template's name in a fork.
 RECORDED_URL="$(origin_get url)"
+OWN_TEMPLATE="$(origin_get own_template)"
 # An explicit --template is a choice to keep, not a one-off: the next run
 # would otherwise fall back to the template on GitHub.
-if [ -n "$TEMPLATE_ARG" ]; then RECORDED_URL="$TEMPLATE_ARG"; fi
+if [ -n "$TEMPLATE_ARG" ]; then RECORDED_URL="$TEMPLATE_ARG"; OWN_TEMPLATE=""; fi
 if [ "$RECORDED_URL" = "$DEFAULT_TEMPLATE" ]; then
     RECORDED_URL=""
 elif [[ "$RECORDED_URL" == *"$(printf '%s-%s' gptme agent)"* ]]; then
     echo "Not recorded in $ORIGIN_FILE, because check-names refuses that name in an agent; pass it again next time: --template $RECORDED_URL"
     RECORDED_URL=""
+    # Remember that there was one, so a plain run stops instead of using ours.
+    OWN_TEMPLATE=true
 fi
 {
     if [ -n "$RECORDED_URL" ]; then echo "url=$RECORDED_URL"; fi
+    if [ -n "$OWN_TEMPLATE" ]; then echo "own_template=$OWN_TEMPLATE"; fi
     echo "revision=$NEW_REV"
     echo "name=$NAME"
     echo "options=${OPTIONS[*]:-}"

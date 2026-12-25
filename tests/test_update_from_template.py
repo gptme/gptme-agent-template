@@ -441,3 +441,32 @@ def test_an_address_check_names_refuses_is_not_recorded(tmp_path: Path) -> None:
     assert result.returncode == 0, result.stdout + result.stderr
     assert "url=" not in (agent / ".template-origin").read_text()
     assert f"--template {named}" in result.stdout
+    # The next plain run must not quietly fall back to the template on GitHub
+    plain = subprocess.run(
+        ["bash", "scripts/update-from-template.sh"],
+        cwd=agent,
+        env=env,
+        stdin=subprocess.DEVNULL,
+        capture_output=True,
+        text=True,
+        timeout=300,
+    )
+    assert plain.returncode == 1, plain.stdout + plain.stderr
+    assert "pass --template" in plain.stderr
+
+
+def test_a_relative_template_path_is_read_from_where_the_user_stands(
+    tmp_path: Path,
+) -> None:
+    env, tpl, agent = _setup(tmp_path)
+    result = subprocess.run(
+        ["bash", "update-from-template.sh", "--template", "../../../template"],
+        cwd=agent / "scripts",
+        env=env,
+        stdin=subprocess.DEVNULL,
+        capture_output=True,
+        text=True,
+        timeout=300,
+    )
+    assert result.returncode == 0, result.stdout + result.stderr
+    assert f"url={tpl}" in (agent / ".template-origin").read_text()
