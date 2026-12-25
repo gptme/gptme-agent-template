@@ -114,6 +114,9 @@ def test_update_is_one_commit_that_keeps_owner_changes(tmp_path: Path) -> None:
 def test_overlapping_change_is_marked_not_overwritten(tmp_path: Path) -> None:
     env, tpl, agent = _setup(tmp_path)
     _replace(agent / RUNNER, HEADER, "# my own runner")
+    # A file of the owner's own where the template adds one: it stays
+    (agent / "scripts/new-helper.sh").write_text("mine\n")
+    _git("add", "scripts/new-helper.sh", cwd=agent, env=env)
     _git("commit", "-qam", "my overlapping change", cwd=agent, env=env)
     head = _git("rev-parse", "HEAD", cwd=agent, env=env).strip()
 
@@ -126,9 +129,10 @@ def test_overlapping_change_is_marked_not_overwritten(tmp_path: Path) -> None:
     assert "SCRIPT_TIMEOUT=1800" in runner
     # Nothing committed; everything else is staged for the commit to come
     assert _git("rev-parse", "HEAD", cwd=agent, env=env).strip() == head
-    assert "A  scripts/new-helper.sh" in _git(
-        "status", "--porcelain", cwd=agent, env=env
-    )
+    status = _git("status", "--porcelain", cwd=agent, env=env)
+    assert "M  .template-origin" in status, status
+    assert (agent / "scripts/new-helper.sh").read_text() == "mine\n"
+    assert "scripts/new-helper.sh (the template added it; you already have" in out
 
 
 def test_refuses_a_dirty_checkout_and_asks_older_agents(tmp_path: Path) -> None:

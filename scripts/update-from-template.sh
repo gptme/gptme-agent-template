@@ -49,7 +49,7 @@ cd "$AGENT_DIR"
 ORIGIN_FILE=".template-origin"
 
 origin_get() {
-    if [ -f "$ORIGIN_FILE" ]; then sed -n "s/^$1=//p" "$ORIGIN_FILE" | head -1; fi
+    if [ -f "$ORIGIN_FILE" ]; then sed -n "s/^$1=//p" "$ORIGIN_FILE" | tail -1; fi
 }
 
 if [ -n "$(git status --porcelain --ignore-submodules=dirty)" ]; then
@@ -65,7 +65,7 @@ TEMPLATE="${TEMPLATE:-$DEFAULT_TEMPLATE}"
 
 NAME="$(origin_get name)"
 if [ -z "$NAME" ]; then
-    NAME="$(sed -n 's/^name *= *"\(.*\)"$/\1/p' gptme.toml 2>/dev/null | head -1)"
+    NAME="$(sed -n 's/^name *= *"\(.*\)"$/\1/p' gptme.toml 2>/dev/null | sed -n 1p)"
 fi
 if [ -z "$NAME" ]; then
     echo "Error: no agent name in $ORIGIN_FILE or gptme.toml" >&2
@@ -108,7 +108,7 @@ resolve_rev() {
 FROM="${FROM:-$(origin_get revision)}"
 if [ -z "$FROM" ]; then
     # Agents made before .template-origin existed: ask from which month.
-    FIRST="$(git log --reverse --format=%cs | head -1)"
+    FIRST="$(git log --max-parents=0 --format=%cs HEAD | tail -1)"  # not head: SIGPIPE under pipefail
     GUESS="${FIRST%-*}"
     if [ -t 0 ]; then
         echo "This agent does not say which template revision it was made from."
@@ -123,7 +123,7 @@ fi
 OLD_REV="$(resolve_rev "$FROM")" || true
 NEW_REV="$(resolve_rev "$TO")" || true
 if [ -z "$OLD_REV" ]; then
-    echo "Error: the template has no revision '$FROM'; its history starts $(tgit log --reverse --format='%cs (%h)' HEAD | head -1)" >&2
+    echo "Error: the template has no revision '$FROM'; its history starts $(tgit log --max-parents=0 --format='%cs (%h)' HEAD | tail -1)" >&2
     exit 1
 fi
 if [ -z "$NEW_REV" ]; then
