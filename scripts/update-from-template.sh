@@ -93,10 +93,10 @@ tgit() { git -C "$WORK/template" "$@"; }
 resolve_rev() {
     local rev="$1"
     if [[ "$rev" =~ ^[0-9]{4}-[0-9]{2}(-[0-9]{2})?$ ]]; then
-        # Err on the old side: a change the agent already has shows up on both
-        # sides of the merge and goes through cleanly, while a base newer than
-        # the agent would undo the template's changes in between. So a month
-        # means the revision before it began, a day the one at its end.
+        # Err on the old side: a base older than the agent at worst marks more
+        # conflicts, while a newer one quietly undoes the template's changes in
+        # between. So a month means the revision before it began, a day the
+        # one at its end.
         local until="$rev 23:59:59"
         [[ "$rev" =~ ^[0-9]{4}-[0-9]{2}$ ]] && until="$rev-01 00:00:00"
         tgit rev-list -1 --first-parent --until="$until" HEAD
@@ -112,7 +112,7 @@ if [ -z "$FROM" ]; then
     GUESS="${FIRST%-*}"
     if [ -t 0 ]; then
         echo "This agent does not say which template revision it was made from."
-        echo "Give the day or month it was made; when unsure, an earlier one is safe, a later one is not."
+        echo "Give the day or month it was made; when unsure, an earlier one only gives more conflicts, a later one can quietly undo repairs."
         read -r -p "Made on (YYYY-MM-DD or YYYY-MM)? [$FIRST, its first commit] " FROM
         FROM="${FROM:-$FIRST}"
     else
