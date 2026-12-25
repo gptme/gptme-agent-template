@@ -148,3 +148,107 @@ def test_refuses_a_dirty_checkout_and_asks_older_agents(tmp_path: Path) -> None:
     old = _update(agent, tpl, env)
     assert old.returncode == 1, old.stdout + old.stderr
     assert "pass --from" in old.stderr
+
+
+def test_binary_overlap_keeps_the_owners_file(tmp_path: Path) -> None:
+    """git merge-file gives up on binary files without writing a result; the
+    owner's document must not be replaced by that empty result."""
+    env, tpl, agent = _setup(tmp_path)
+    binary = b"\x00\x01owner\x00\xff\n"
+    (agent / "ABOUT.md").write_bytes(binary)
+    _git("commit", "-qam", "my binary change", cwd=agent, env=env)
+    with (tpl / "ABOUT.md").open("a") as f:
+        f.write("\ntemplate's change\n")
+    _git("commit", "-qam", "template changes it too", cwd=tpl, env=env)
+
+    result = _update(agent, tpl, env)
+    out = result.stdout + result.stderr
+    assert result.returncode == 0, out
+    assert (agent / "ABOUT.md").read_bytes() == binary, out
+    assert "ABOUT.md (both changed it and git cannot merge it" in out, out
+
+
+def test_unrelated_writes_are_not_committed(tmp_path: Path) -> None:
+    """Another session may write to the shared checkout while the renders run;
+    the update commits its own paths only, so a revert cannot undo that work."""
+    env, tpl, agent = _setup(tmp_path)
+    proc = subprocess.Popen(
+        ["bash", "scripts/update-from-template.sh", "--template", str(tpl)],
+        cwd=agent,
+        env=env,
+        stdin=subprocess.DEVNULL,
+        stdout=subprocess.PIPE,
+        stderr=subprocess.STDOUT,
+        text=True,
+    )
+    assert proc.stdout is not None
+    lines = []
+    for line in proc.stdout:
+        lines.append(line)
+        if "Rendering both revisions" in line:
+            (agent / "local-notes.txt").write_text("another session's work\n")
+    rc = proc.wait(timeout=600)
+    out = "".join(lines)
+    assert rc == 0, out
+    assert (agent / "local-notes.txt").exists(), out
+    committed = _git("show", "--name-only", "--format=", "HEAD", cwd=agent, env=env)
+    assert "local-notes.txt" not in committed, committed
+
+
+def test_executable_bit_repair_is_applied(tmp_path: Path) -> None:
+    """A repair that only makes a file executable is still a repair."""
+    env, tpl, agent = _setup(tmp_path)
+    target = "tests/test_agent_msg_run.py"
+    assert not (agent / target).stat().st_mode & 0o111
+    (tpl / target).chmod(0o755)
+    _git("add", target, cwd=tpl, env=env)
+    _git("commit", "-qm", "make it runnable", cwd=tpl, env=env)
+
+    result = _update(agent, tpl, env)
+    out = result.stdout + result.stderr
+    assert result.returncode == 0, out
+    assert (agent / target).stat().st_mode & 0o111, out
+
+
+def test_multiline_change_list_entry_is_printed_whole(tmp_path: Path) -> None:
+    """The change list allows a two-line instruction; the notes must not cut it."""
+    env, tpl, agent = _setup(tmp_path)
+    entry = (
+        "## 2099-02-01 - Timer: a repair with two steps\n"
+        "\n"
+        "- **Action:** recommended\n"
+        "- **Do:** Restart the timer.\n"
+        "  Then check `systemctl --user status gptme-agent`.\n"
+        "\n"
+    )
+    _replace(tpl / "CHANGELOG.md", "## Entries\n\n", "## Entries\n\n" + entry)
+    _git("commit", "-qam", "two-step entry", cwd=tpl, env=env)
+
+    result = _update(agent, tpl, env)
+    out = result.stdout + result.stderr
+    assert result.returncode == 0, out
+    assert "Restart the timer." in out, out
+    assert "Then check `systemctl --user status gptme-agent`." in out, out
+
+
+def test_explicit_template_is_recorded(tmp_path: Path) -> None:
+    """--template is a choice to keep; the next run must not fall back to GitHub."""
+    env, tpl, agent = _setup(tmp_path)
+    result = _update(agent, tpl, env)
+    assert result.returncode == 0, result.stdout + result.stderr
+    assert f"url={tpl}" in (agent / ".template-origin").read_text()
+
+
+def test_setup_task_reference_is_dropped_when_the_owner_deleted_it(
+    tmp_path: Path,
+) -> None:
+    """An agent that finished setup and deleted the task must not get a prompt
+    entry pointing at a file it does not have."""
+    env, tpl, agent = _setup(tmp_path)
+    _git("rm", "-q", "tasks/initial-agent-setup.md", cwd=agent, env=env)
+    _git("commit", "-qm", "setup done", cwd=agent, env=env)
+
+    result = _update(agent, tpl, env)
+    out = result.stdout + result.stderr
+    assert result.returncode == 0, out
+    assert "tasks/initial-agent-setup.md" not in (agent / "gptme.toml").read_text(), out

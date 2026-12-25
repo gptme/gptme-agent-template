@@ -32,12 +32,12 @@ Usage: scripts/update-from-template.sh [--from REV|YYYY-MM[-DD]] [--to REV] [--t
 EOF
 }
 
-FROM="" TO="HEAD" TEMPLATE="" DRY_RUN=false
+FROM="" TO="HEAD" TEMPLATE="" TEMPLATE_ARG="" DRY_RUN=false
 while [[ $# -gt 0 ]]; do
     case $1 in
         --from) FROM="$2"; shift 2 ;;
         --to) TO="$2"; shift 2 ;;
-        --template) TEMPLATE="$2"; shift 2 ;;
+        --template) TEMPLATE="$2"; TEMPLATE_ARG="$2"; shift 2 ;;
         --dry-run) DRY_RUN=true; shift ;;
         -h|--help) usage; exit 0 ;;
         *) echo "Unknown argument: $1" >&2; usage >&2; exit 1 ;;
@@ -137,6 +137,20 @@ if [ "$OLD_REV" = "$NEW_REV" ]; then
 fi
 echo "Updating '$NAME' from template ${OLD_REV:0:7} to ${NEW_REV:0:7} (options: ${OPTIONS[*]:-none})"
 
+# The renders clone this agent's gptme-contrib, so it has to hold both pins
+# already: fork.sh ignores a failed checkout, and a render that kept the old
+# pin would drop the shared repairs silently. Fetch them before rendering.
+if [ -e gptme-contrib/.git ]; then
+    for pin in $(tgit ls-tree "$OLD_REV" gptme-contrib | awk '{print $3}') \
+               $(tgit ls-tree "$NEW_REV" gptme-contrib | awk '{print $3}'); do
+        git -C gptme-contrib cat-file -e "$pin^{commit}" 2>/dev/null && continue
+        git -C gptme-contrib fetch --quiet origin "$pin" 2>/dev/null \
+            || git -C gptme-contrib fetch --quiet origin 2>/dev/null || true
+        git -C gptme-contrib cat-file -e "$pin^{commit}" 2>/dev/null \
+            || echo "Warning: gptme-contrib lacks ${pin:0:7}, a pin the template uses." >&2
+    done
+fi
+
 # Render both revisions the way fork.sh made this agent. HOME is a scratch
 # directory so fork.sh's memory bridge and git config never touch the real
 # ones; gptme-contrib is cloned from this agent's own copy; hook runners and
@@ -160,23 +174,39 @@ render() {
         GIT_COMMITTER_NAME=template GIT_COMMITTER_EMAIL=template@localhost \
         "$fork" ${OPTIONS[@]+"${OPTIONS[@]}"} "$WORK/$out/$(basename "$AGENT_DIR")" "$NAME" \
         > "$WORK/$out.log" 2>&1 || { echo "Error: fork.sh at ${rev:0:7} failed:" >&2; tail -20 "$WORK/$out.log" >&2; exit 1; }
+    # fork.sh ignores a failed contrib checkout, so check what the render got.
+    local pin got
+    pin="$(tgit ls-tree "$rev" gptme-contrib | awk '{print $3}')"
+    got="$(git -C "$WORK/$out/$(basename "$AGENT_DIR")/gptme-contrib" rev-parse HEAD 2>/dev/null || true)"
+    if [ -n "$pin" ] && [ "$got" != "$pin" ]; then
+        PIN_PROBLEM="the render at ${rev:0:7} kept gptme-contrib ${got:0:7} instead of the template's ${pin:0:7}, so its shared repairs would be missing."
+    fi
 }
 echo "Rendering both revisions with fork.sh..."
+PIN_PROBLEM=""
 render "$OLD_REV" old
 render "$NEW_REV" new
+if [ -n "$PIN_PROBLEM" ]; then
+    echo "Error: $PIN_PROBLEM Fetch that commit into gptme-contrib and run again." >&2
+    $DRY_RUN || exit 1
+fi
 OLD="$WORK/old/$(basename "$AGENT_DIR")"
 NEW="$WORK/new/$(basename "$AGENT_DIR")"
 
 list_files() { (cd "$1" && find . \( -path ./.git -o -path ./gptme-contrib \) -prune -o \( -type f -o -type l \) -print | sed 's|^\./||'); }
-# Same content and same kind (file or link, and the link's target)
+# Same content, kind (file or link, and the link's target) and executable bit:
+# a repair that only makes a script executable is still a repair.
+exec_bit() { if [ -x "$1" ]; then echo x; fi; }
 same() {
     if [ -L "$1" ] || [ -L "$2" ]; then
         [ -L "$1" ] && [ -L "$2" ] && [ "$(readlink "$1")" = "$(readlink "$2")" ]
     else
-        [ -f "$1" ] && [ -f "$2" ] && cmp -s "$1" "$2"
+        [ -f "$1" ] && [ -f "$2" ] && cmp -s "$1" "$2" \
+            && [ "$(exec_bit "$1")" = "$(exec_bit "$2")" ]
     fi
 }
 take() {  # copy the new version over, keeping links as links
+    TOUCHED+=("$1")
     $DRY_RUN && return 0
     mkdir -p "$(dirname "$1")"
     rm -f "$1"
@@ -194,12 +224,25 @@ blocked_parent() {
     return 1
 }
 merge() {  # three-way merge into the agent's copy
-    local f="$1" base="$OLD/$1" label="template ${OLD_REV:0:7}" ok=true
+    local f="$1" base="$OLD/$1" label="template ${OLD_REV:0:7}" ok=true rc=0
     git merge-file -p -q -L yours -L "$label" -L "template ${NEW_REV:0:7}" \
-        "$f" "$base" "$NEW/$f" > "$WORK/merged" || ok=false
+        "$f" "$base" "$NEW/$f" > "$WORK/merged" || rc=$?
+    # merge-file exits with the number of conflicts; anything above that is an
+    # error (255 for binary input), where it writes nothing worth keeping.
+    if [ "$rc" -gt 1 ]; then
+        SKIPPED+=("$f (both changed it and git cannot merge it; keep yours, compare by hand)")
+        return 0
+    fi
+    [ "$rc" -eq 0 ] || ok=false
     if ! $ok && [ "$f" = .gitmodules ]; then
         # git reads it on every command, so conflict markers would break git itself
         SKIPPED+=("$f (your change and the template's overlap; compare by hand)")
+        return 0
+    fi
+    if ! $ok && [ ! -s "$WORK/merged" ]; then
+        # git merge-file gives up without writing anything when the two sides
+        # are binary. Copying that empty result would erase the owner's file.
+        SKIPPED+=("$f (both changed it and git cannot merge it; keep yours, compare by hand)")
         return 0
     fi
     if ! $DRY_RUN; then
@@ -211,10 +254,11 @@ merge() {  # three-way merge into the agent's copy
         cp "$WORK/merged" "$f"
         if $exe; then chmod +x "$f"; fi
     fi
+    TOUCHED+=("$f")
     if $ok; then MERGED+=("$f"); else CONFLICTS+=("$f"); fi
 }
 
-UPDATED=() ADDED=() REMOVED=() MERGED=() CONFLICTS=() SKIPPED=()
+UPDATED=() ADDED=() REMOVED=() MERGED=() CONFLICTS=() SKIPPED=() TOUCHED=()
 while IFS= read -r f; do
     # The setup task is seeded once; an older agent got through setup without it.
     case "$f" in "$ORIGIN_FILE"|tasks/initial-agent-setup.md) continue ;; esac
@@ -236,7 +280,7 @@ while IFS= read -r f; do
             else merge "$f"
             fi
         else  # the template removed it
-            if same "$a" "$o"; then $DRY_RUN || rm -f "$a"; REMOVED+=("$f")
+            if same "$a" "$o"; then $DRY_RUN || rm -f "$a"; TOUCHED+=("$f"); REMOVED+=("$f")
             elif [ -e "$a" ] || [ -L "$a" ]; then SKIPPED+=("$f (the template removed it; you changed it, so it stays)")
             fi
         fi
@@ -274,10 +318,23 @@ show "CONFLICTS, marked in the file" ${CONFLICTS[@]+"${CONFLICTS[@]}"}
 show "Left alone, look at them yourself" ${SKIPPED[@]+"${SKIPPED[@]}"}
 [ -n "$CONTRIB_NOTE" ] && echo "$CONTRIB_NOTE"
 
+# The setup task is seeded once. An agent that finished setup and deleted it
+# must not get a prompt entry pointing at a file it does not have.
+if [ ! -e tasks/initial-agent-setup.md ] && [ -f gptme.toml ] \
+    && grep -q 'tasks/initial-agent-setup.md' gptme.toml \
+    && ! printf '%s\n' ${CONFLICTS[@]+"${CONFLICTS[@]}"} | grep -qx gptme.toml; then
+    if ! $DRY_RUN; then
+        sed -i.bak '/tasks\/initial-agent-setup\.md/d' gptme.toml && rm -f gptme.toml.bak
+        TOUCHED+=(gptme.toml)
+    fi
+    echo "gptme.toml: dropped the prompt entry for the setup task you no longer have"
+fi
+
 # What the code cannot do: the change list's entries since the old revision.
-# Added lines of dated entries only; the format example above them is skipped.
+# Every added line of each dated entry, so a multi-line instruction survives
+# whole; the format example above the first entry is skipped.
 NOTES="$(tgit diff --no-color -U0 "$OLD_REV" "$NEW_REV" -- CHANGELOG.md \
-    | sed -nE 's/^\+(## [0-9].*|- \*\*.*)/\1/p' | sed -n '/^## [0-9]/,$p')"
+    | sed -n 's/^+//p' | sed -n '/^## [0-9]/,$p')"
 if [ -n "$NOTES" ]; then
     echo
     echo "Change list entries since ${OLD_REV:0:7} (CHANGELOG.md); check the ones that need a hand:"
@@ -289,6 +346,9 @@ $DRY_RUN && { echo; echo "Dry run: nothing written."; exit 0; }
 # The address is kept only when someone wrote one in: the default would trip
 # the check-names hook, which refuses the template's name in a fork.
 RECORDED_URL="$(origin_get url)"
+# An explicit --template is a choice to keep, not a one-off: the next run
+# would otherwise fall back to the template on GitHub.
+if [ -n "$TEMPLATE_ARG" ]; then RECORDED_URL="$TEMPLATE_ARG"; fi
 {
     if [ -n "$RECORDED_URL" ]; then echo "url=$RECORDED_URL"; fi
     echo "revision=$NEW_REV"
@@ -297,7 +357,10 @@ RECORDED_URL="$(origin_get url)"
 } > "$ORIGIN_FILE"
 
 MSG="chore: update from template ${OLD_REV:0:7}..${NEW_REV:0:7}"
-git add -A
+# Stage only what this update touched: another session may write to the same
+# checkout while the renders run, and the commit (and its revert) is the update's.
+TOUCHED+=("$ORIGIN_FILE")
+git add -- ${TOUCHED[@]+"${TOUCHED[@]}"}
 if [ ${#CONFLICTS[@]} -gt 0 ]; then
     git reset --quiet -- ${CONFLICTS[@]+"${CONFLICTS[@]}"}
     echo
