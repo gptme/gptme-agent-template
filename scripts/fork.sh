@@ -393,7 +393,7 @@ FORK_OPTIONS=()
         echo "revision=${FORK_REVISION}"
     fi
     echo "name=${NEW_AGENT}"
-    echo "options=${FORK_OPTIONS[*]}"
+    echo "options=${FORK_OPTIONS[*]:-}"  # :- for bash 3.2 (macOS) under set -u
 } > "${TARGET_DIR}/.template-origin"
 
 # Initialize git

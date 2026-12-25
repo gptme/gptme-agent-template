@@ -154,10 +154,10 @@ render() {
             GIT_CONFIG_VALUE_0=https://github.com/gptme/gptme-contrib.git
             GIT_CONFIG_KEY_1=protocol.file.allow GIT_CONFIG_VALUE_1=always)
     fi
-    env HOME="$WORK/home" PATH="$WORK/bin:$PATH" "${contrib_env[@]}" \
+    env HOME="$WORK/home" PATH="$WORK/bin:$PATH" ${contrib_env[@]+"${contrib_env[@]}"} \
         GIT_AUTHOR_NAME=template GIT_AUTHOR_EMAIL=template@localhost \
         GIT_COMMITTER_NAME=template GIT_COMMITTER_EMAIL=template@localhost \
-        "$fork" "${OPTIONS[@]}" "$WORK/$out/$(basename "$AGENT_DIR")" "$NAME" \
+        "$fork" ${OPTIONS[@]+"${OPTIONS[@]}"} "$WORK/$out/$(basename "$AGENT_DIR")" "$NAME" \
         > "$WORK/$out.log" 2>&1 || { echo "Error: fork.sh at ${rev:0:7} failed:" >&2; tail -20 "$WORK/$out.log" >&2; exit 1; }
 }
 echo "Rendering both revisions with fork.sh..."
@@ -192,8 +192,8 @@ blocked_parent() {
     done
     return 1
 }
-merge() {  # merge-file into the agent's copy; base is the old render or /dev/null
-    local f="$1" base="$2" label="$3"
+merge() {  # three-way merge into the agent's copy
+    local f="$1" base="$OLD/$1" label="template ${OLD_REV:0:7}"
     if git merge-file -p -q "$f" "$base" "$NEW/$f" >/dev/null; then
         $DRY_RUN || git merge-file -q "$f" "$base" "$NEW/$f"
         MERGED+=("$f")
@@ -225,7 +225,7 @@ while IFS= read -r f; do
             elif [ ! -e "$a" ] && [ ! -L "$a" ]; then SKIPPED+=("$f (you deleted it; the template changed it)")
             elif [ -L "$a" ] || [ -L "$o" ] || [ -L "$n" ] || [ ! -f "$a" ]; then
                 SKIPPED+=("$f (a link both changed; the template's is $(readlink "$n" 2>/dev/null || echo 'a file'))")
-            else merge "$f" "$o" "template ${OLD_REV:0:7}"
+            else merge "$f"
             fi
         else  # the template removed it
             if same "$a" "$o"; then $DRY_RUN || rm -f "$a"; REMOVED+=("$f")
@@ -235,16 +235,17 @@ while IFS= read -r f; do
     else  # the template added it
         if [ ! -e "$a" ] && [ ! -L "$a" ]; then take "$f"; ADDED+=("$f")
         elif same "$a" "$n"; then continue
-        elif [ -f "$a" ] && [ ! -L "$a" ] && [ ! -L "$n" ]; then merge "$f" /dev/null "nothing"
-        else SKIPPED+=("$f (the template added it; you already have something else there)")
+        else SKIPPED+=("$f (the template added it; you already have your own, which stays)")
         fi
     fi
 done < <({ list_files "$OLD"; list_files "$NEW"; } | sort -u)
 
 # gptme-contrib: follow the template's pin when the agent still has the old one.
 CONTRIB_NOTE=""
-OLD_PIN="$(git -C "$OLD" ls-files -s gptme-contrib | awk '{print $2}')"
-NEW_PIN="$(git -C "$NEW" ls-files -s gptme-contrib | awk '{print $2}')"
+# Read from the template, not the renders: they clone this agent's copy, which
+# may not have the new pin yet.
+OLD_PIN="$(tgit ls-tree "$OLD_REV" gptme-contrib | awk '{print $3}')"
+NEW_PIN="$(tgit ls-tree "$NEW_REV" gptme-contrib | awk '{print $3}')"
 MY_PIN="$(git ls-files -s gptme-contrib | awk '{print $2}')"
 if [ -n "$NEW_PIN" ] && [ "$OLD_PIN" != "$NEW_PIN" ] && [ "$MY_PIN" != "$NEW_PIN" ]; then
     if [ "$MY_PIN" = "$OLD_PIN" ] && ! $DRY_RUN \
@@ -257,18 +258,18 @@ fi
 
 show() { local title="$1"; shift; [ $# -gt 0 ] || return 0; echo "$title ($#):"; printf '  %s\n' "$@"; }
 echo
-show "Taken over (you never changed them)" "${UPDATED[@]}"
-show "Added" "${ADDED[@]}"
-show "Removed (you never changed them)" "${REMOVED[@]}"
-show "Merged with your changes" "${MERGED[@]}"
-show "CONFLICTS, marked in the file" "${CONFLICTS[@]}"
-show "Left alone, look at them yourself" "${SKIPPED[@]}"
+show "Taken over (you never changed them)" ${UPDATED[@]+"${UPDATED[@]}"}
+show "Added" ${ADDED[@]+"${ADDED[@]}"}
+show "Removed (you never changed them)" ${REMOVED[@]+"${REMOVED[@]}"}
+show "Merged with your changes" ${MERGED[@]+"${MERGED[@]}"}
+show "CONFLICTS, marked in the file" ${CONFLICTS[@]+"${CONFLICTS[@]}"}
+show "Left alone, look at them yourself" ${SKIPPED[@]+"${SKIPPED[@]}"}
 [ -n "$CONTRIB_NOTE" ] && echo "$CONTRIB_NOTE"
 
 # What the code cannot do: the change list's entries since the old revision.
 # Added lines of dated entries only; the format example above them is skipped.
 NOTES="$(tgit diff --no-color -U0 "$OLD_REV" "$NEW_REV" -- CHANGELOG.md \
-    | sed -n 's/^+\(## [0-9].*\|- \*\*.*\)/\1/p' | sed -n '/^## [0-9]/,$p')"
+    | sed -nE 's/^\+(## [0-9].*|- \*\*.*)/\1/p' | sed -n '/^## [0-9]/,$p')"
 if [ -n "$NOTES" ]; then
     echo
     echo "Change list entries since ${OLD_REV:0:7} (CHANGELOG.md); check the ones that need a hand:"
@@ -284,13 +285,13 @@ RECORDED_URL="$(origin_get url)"
     if [ -n "$RECORDED_URL" ]; then echo "url=$RECORDED_URL"; fi
     echo "revision=$NEW_REV"
     echo "name=$NAME"
-    echo "options=${OPTIONS[*]}"
+    echo "options=${OPTIONS[*]:-}"
 } > "$ORIGIN_FILE"
 
 MSG="chore: update from template ${OLD_REV:0:7}..${NEW_REV:0:7}"
 git add -A
 if [ ${#CONFLICTS[@]} -gt 0 ]; then
-    git reset --quiet -- "${CONFLICTS[@]}"
+    git reset --quiet -- ${CONFLICTS[@]+"${CONFLICTS[@]}"}
     echo
     echo "Resolve the conflicts, then: git add ${CONFLICTS[*]} && git commit -m \"$MSG\""
     echo "To give up instead: git reset --hard HEAD && git submodule update"
