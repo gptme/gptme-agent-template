@@ -22,9 +22,9 @@ usage() {
     cat <<'EOF'
 Usage: scripts/update-from-template.sh [--from REV|YYYY-MM[-DD]] [--to REV] [--template URL|DIR] [--dry-run]
 
-  --from      revision the agent was made from (only needed when
-              .template-origin is missing; a month or date picks the last
-              template commit before its end)
+  --from      revision the agent was made from, only needed when
+              .template-origin is missing; a day picks the template as it was
+              at its end, a month as it was before the month began
   --to        template revision to update to (default: master)
   --template  template repository (default: url= in .template-origin, else
               the template on GitHub)
@@ -93,10 +93,13 @@ tgit() { git -C "$WORK/template" "$@"; }
 resolve_rev() {
     local rev="$1"
     if [[ "$rev" =~ ^[0-9]{4}-[0-9]{2}(-[0-9]{2})?$ ]]; then
-        local until="$rev"
-        # A month means its last day.
-        [[ "$rev" =~ ^[0-9]{4}-[0-9]{2}$ ]] && until="$(date -d "$rev-01 +1 month -1 day" +%F 2>/dev/null || echo "$rev-31")"
-        tgit rev-list -1 --first-parent --until="$until 23:59:59" HEAD
+        # Err on the old side: a change the agent already has shows up on both
+        # sides of the merge and goes through cleanly, while a base newer than
+        # the agent would undo the template's changes in between. So a month
+        # means the revision before it began, a day the one at its end.
+        local until="$rev 23:59:59"
+        [[ "$rev" =~ ^[0-9]{4}-[0-9]{2}$ ]] && until="$rev-01 00:00:00"
+        tgit rev-list -1 --first-parent --until="$until" HEAD
     else
         tgit rev-parse --verify --quiet "$rev^{commit}" || tgit rev-parse --verify --quiet "origin/$rev^{commit}"
     fi
@@ -109,10 +112,11 @@ if [ -z "$FROM" ]; then
     GUESS="${FIRST%-*}"
     if [ -t 0 ]; then
         echo "This agent does not say which template revision it was made from."
-        read -r -p "From which month is it (YYYY-MM or YYYY-MM-DD, first commit $FIRST)? [$FIRST] " FROM
+        echo "Give the day or month it was made; when unsure, an earlier one is safe, a later one is not."
+        read -r -p "Made on (YYYY-MM-DD or YYYY-MM)? [$FIRST, its first commit] " FROM
         FROM="${FROM:-$FIRST}"
     else
-        echo "Error: no $ORIGIN_FILE; pass --from with the month the agent was made (its first commit is from $FIRST, try --from $GUESS or --from $FIRST)." >&2
+        echo "Error: no $ORIGIN_FILE; pass --from with the day the agent was made (its first commit: --from $FIRST), or the month (--from $GUESS) when unsure." >&2
         exit 1
     fi
 fi
@@ -264,7 +268,7 @@ if [ ${#CONFLICTS[@]} -gt 0 ]; then
     git reset --quiet -- "${CONFLICTS[@]}"
     echo
     echo "Resolve the conflicts, then: git add ${CONFLICTS[*]} && git commit -m \"$MSG\""
-    echo "To give up instead: git reset --hard HEAD"
+    echo "To give up instead: git reset --hard HEAD && git submodule update"
     exit 2
 fi
 if git diff --cached --quiet; then
@@ -273,4 +277,4 @@ if git diff --cached --quiet; then
 fi
 git commit --quiet -m "$MSG" || { echo "The commit was refused (a hook?); the update is staged: fix it, then git commit -m \"$MSG\"" >&2; exit 1; }
 echo
-echo "Committed $(git rev-parse --short HEAD) \"$MSG\". To undo it: git revert HEAD"
+echo "Committed $(git rev-parse --short HEAD) \"$MSG\". To undo it: git revert HEAD && git submodule update"
