@@ -222,9 +222,10 @@ merge() {  # three-way merge into the agent's copy
     local f="$1" base="$OLD/$1" label="template ${OLD_REV:0:7}" ok=true rc=0
     git merge-file -p -q -L yours -L "$label" -L "template ${NEW_REV:0:7}" \
         "$f" "$base" "$NEW/$f" > "$WORK/merged" || rc=$?
-    # merge-file exits with the number of conflicts; anything above that is an
-    # error (255 for binary input), where it writes nothing worth keeping.
-    if [ "$rc" -gt 1 ]; then
+    # merge-file exits with the number of conflicts, at most 127; above that is
+    # an error (255 for binary input), and copying its empty result would erase
+    # the owner's file.
+    if [ "$rc" -gt 127 ]; then
         SKIPPED+=("$f (both changed it and git cannot merge it; keep yours, compare by hand)")
         return 0
     fi
@@ -232,12 +233,6 @@ merge() {  # three-way merge into the agent's copy
     if ! $ok && [ "$f" = .gitmodules ]; then
         # git reads it on every command, so conflict markers would break git itself
         SKIPPED+=("$f (your change and the template's overlap; compare by hand)")
-        return 0
-    fi
-    if ! $ok && [ ! -s "$WORK/merged" ]; then
-        # git merge-file gives up without writing anything when the two sides
-        # are binary. Copying that empty result would erase the owner's file.
-        SKIPPED+=("$f (both changed it and git cannot merge it; keep yours, compare by hand)")
         return 0
     fi
     if ! $DRY_RUN; then
@@ -298,6 +293,7 @@ if [ -n "$NEW_PIN" ] && [ "$OLD_PIN" != "$NEW_PIN" ] && [ "$MY_PIN" != "$NEW_PIN
     if [ "$MY_PIN" = "$OLD_PIN" ] && ! $DRY_RUN \
         && (git -C gptme-contrib fetch --quiet origin && git -C gptme-contrib checkout --quiet "$NEW_PIN") 2>/dev/null; then
         CONTRIB_NOTE="gptme-contrib: ${OLD_PIN:0:7} -> ${NEW_PIN:0:7}"
+        TOUCHED+=(gptme-contrib)
     else
         CONTRIB_NOTE="gptme-contrib: the template now pins ${NEW_PIN:0:7}, you have ${MY_PIN:0:7}; not changed"
     fi
@@ -325,11 +321,23 @@ if [ ! -e tasks/initial-agent-setup.md ] && [ -f gptme.toml ] \
     echo "gptme.toml: dropped the prompt entry for the setup task you no longer have"
 fi
 
-# What the code cannot do: the change list's entries since the old revision.
-# Every added line of each dated entry, so a multi-line instruction survives
-# whole; the format example above the first entry is skipped.
-NOTES="$(tgit diff --no-color -U0 "$OLD_REV" "$NEW_REV" -- CHANGELOG.md \
-    | sed -n 's/^+//p' | sed -n '/^## [0-9]/,$p')"
+# What the code cannot do: the change list's entries that are new or edited
+# since the old revision, each one whole and under its own heading.
+tgit show "$OLD_REV:CHANGELOG.md" > "$WORK/notes-old" 2>/dev/null || true
+tgit show "$NEW_REV:CHANGELOG.md" > "$WORK/notes-new" 2>/dev/null || true
+NOTES="$(awk '
+    function flush() {
+        sub(/\n+$/, "", entry)
+        if (entry != "") {
+            if (kind == "old") seen[entry] = 1
+            else if (!(entry in seen)) print entry "\n"
+        }
+        entry = ""
+    }
+    FNR == 1 || /^## / { flush(); kind = which; dated = /^## [0-9]/ }
+    dated { entry = entry $0 "\n" }
+    END { flush() }
+' which=old "$WORK/notes-old" which=new "$WORK/notes-new")"
 if [ -n "$NOTES" ]; then
     echo
     echo "Change list entries since ${OLD_REV:0:7} (CHANGELOG.md); check the ones that need a hand:"
@@ -355,7 +363,13 @@ MSG="chore: update from template ${OLD_REV:0:7}..${NEW_REV:0:7}"
 # Stage only what this update touched: another session may write to the same
 # checkout while the renders run, and the commit (and its revert) is the update's.
 TOUCHED+=("$ORIGIN_FILE")
-git add -- ${TOUCHED[@]+"${TOUCHED[@]}"}
+for f in "${TOUCHED[@]}"; do
+    # git add fails on an ignored path, and on one that is gone and was never tracked
+    if git check-ignore -q -- "$f"; then continue; fi
+    if [ -e "$f" ] || [ -L "$f" ] || git ls-files --error-unmatch -- "$f" >/dev/null 2>&1; then
+        git add -- "$f"
+    fi
+done
 if [ ${#CONFLICTS[@]} -gt 0 ]; then
     git reset --quiet -- ${CONFLICTS[@]+"${CONFLICTS[@]}"}
     echo

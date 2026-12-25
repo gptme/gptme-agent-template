@@ -256,3 +256,73 @@ def test_setup_task_reference_is_dropped_when_the_owner_deleted_it(
     out = result.stdout + result.stderr
     assert result.returncode == 0, out
     assert "tasks/initial-agent-setup.md" not in (agent / "gptme.toml").read_text(), out
+
+
+def test_two_overlaps_in_one_file_are_both_marked(tmp_path: Path) -> None:
+    """git merge-file exits with the number of conflicts, not with 1."""
+    env, tpl, agent = _setup(tmp_path)
+    _replace(agent / RUNNER, HEADER, "# my own runner")
+    _replace(tpl / RUNNER, "SCRIPT_TIMEOUT=3000", "SCRIPT_TIMEOUT=2400")
+    _git("commit", "-qam", "my overlapping change", cwd=agent, env=env)
+    _git("commit", "-qam", "another timeout", cwd=tpl, env=env)
+
+    result = _update(agent, tpl, env)
+    assert result.returncode == 2, result.stdout + result.stderr
+    assert (agent / RUNNER).read_text().count("<<<<<<< yours\n") == 2
+
+
+def test_contrib_pin_is_part_of_the_commit(tmp_path: Path) -> None:
+    env, tpl, agent = _setup(tmp_path)
+    stub = tmp_path / "contrib-stub"
+    pin = _git("rev-parse", "HEAD", cwd=stub, env=env).strip()
+    (stub / "README.md").write_text("repaired\n")
+    _git("commit", "-qam", "repair", cwd=stub, env=env)
+    new_pin = _git("rev-parse", "HEAD", cwd=stub, env=env).strip()
+    # The template at the agent's pin, then at the repaired one
+    for sha in (pin, new_pin):
+        _git(
+            "update-index",
+            "--cacheinfo",
+            f"160000,{sha},gptme-contrib",
+            cwd=tpl,
+            env=env,
+        )
+        _git("commit", "-qm", f"pin {sha}", cwd=tpl, env=env)
+    base = _git("rev-parse", "HEAD~1", cwd=tpl, env=env).strip()
+    origin = agent / ".template-origin"
+    old = _git("rev-parse", "HEAD~3", cwd=tpl, env=env).strip()
+    _replace(origin, old, base)
+    _git("commit", "-qam", "made from the pinned revision", cwd=agent, env=env)
+
+    result = _update(agent, tpl, env)
+    out = result.stdout + result.stderr
+    assert result.returncode == 0, out
+    assert new_pin in _git("ls-tree", "HEAD", "gptme-contrib", cwd=agent, env=env), out
+    assert _git("status", "--porcelain", cwd=agent, env=env) == "", out
+
+
+def test_a_file_the_agent_ignores_does_not_stop_the_update(tmp_path: Path) -> None:
+    env, tpl, agent = _setup(tmp_path)
+    with (agent / ".gitignore").open("a") as f:
+        f.write("\nscripts/new-helper.sh\n")
+    _git("commit", "-qam", "ignore it", cwd=agent, env=env)
+
+    result = _update(agent, tpl, env)
+    assert result.returncode == 0, result.stdout + result.stderr
+    assert (agent / "scripts/new-helper.sh").exists()
+
+
+def test_an_edited_change_list_entry_keeps_its_heading(tmp_path: Path) -> None:
+    env, tpl, agent = _setup(tmp_path)
+    text = (tpl / "CHANGELOG.md").read_text()
+    last = text.rindex("\n## 20") + 1
+    heading = text[last:].splitlines()[0]
+    (tpl / "CHANGELOG.md").write_text(text.rstrip("\n") + "\n  And run it once.\n")
+    _git("commit", "-qam", "edit the oldest entry", cwd=tpl, env=env)
+
+    result = _update(agent, tpl, env)
+    out = result.stdout + result.stderr
+    assert result.returncode == 0, out
+    notes = out[out.index("Change list entries since") :]
+    assert "And run it once." in notes[notes.index(heading) :], out
+    assert notes.count("  ## ") == 2, out  # the new entry and the edited one

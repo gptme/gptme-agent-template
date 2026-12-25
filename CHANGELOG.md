@@ -23,8 +23,8 @@ fork may have diverged, and the instruction is the intent, not a patch.
 ## Entry format
 
 Newest first, below [Entries](#entries). The heading date is UTC. After pulling
-template changes, review new and edited entries manually; they are not printed
-automatically. Everything from `Do` to the next heading is the instruction, so
+template changes, review new and edited entries;
+`scripts/update-from-template.sh` prints them. Everything from `Do` to the next heading is the instruction, so
 do not add notes or footers between entries or after the last one.
 
 ````markdown
