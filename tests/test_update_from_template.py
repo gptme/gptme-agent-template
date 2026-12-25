@@ -305,6 +305,24 @@ def test_contrib_pin_is_part_of_the_commit(tmp_path: Path) -> None:
     _replace(origin, old, base)
     _git("commit", "-qam", "made from the pinned revision", cwd=agent, env=env)
 
+    dry = subprocess.run(
+        [
+            "bash",
+            "scripts/update-from-template.sh",
+            "--template",
+            str(tpl),
+            "--dry-run",
+        ],
+        cwd=agent,
+        env=env,
+        capture_output=True,
+        text=True,
+        timeout=600,
+        check=True,
+    )
+    assert f"gptme-contrib: {pin[:7]} -> {new_pin[:7]}" in dry.stdout
+    assert _git("status", "--porcelain", cwd=agent, env=env) == ""
+
     result = _update(agent, tpl, env)
     out = result.stdout + result.stderr
     assert result.returncode == 0, out

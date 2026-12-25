@@ -294,7 +294,9 @@ OLD_PIN="$(tgit ls-tree "$OLD_REV" gptme-contrib | awk '{print $3}')"
 NEW_PIN="$(tgit ls-tree "$NEW_REV" gptme-contrib | awk '{print $3}')"
 MY_PIN="$(git ls-files -s gptme-contrib | awk '{print $2}')"
 if [ -n "$NEW_PIN" ] && [ "$OLD_PIN" != "$NEW_PIN" ] && [ "$MY_PIN" != "$NEW_PIN" ]; then
-    if [ "$MY_PIN" = "$OLD_PIN" ] && ! $DRY_RUN \
+    if [ "$MY_PIN" = "$OLD_PIN" ] && $DRY_RUN; then
+        CONTRIB_NOTE="gptme-contrib: ${OLD_PIN:0:7} -> ${NEW_PIN:0:7}"
+    elif [ "$MY_PIN" = "$OLD_PIN" ] \
         && { git -C gptme-contrib cat-file -e "$NEW_PIN^{commit}" || git -C gptme-contrib fetch --quiet origin; } 2>/dev/null \
         && git -C gptme-contrib checkout --quiet "$NEW_PIN" 2>/dev/null; then
         CONTRIB_NOTE="gptme-contrib: ${OLD_PIN:0:7} -> ${NEW_PIN:0:7}"
