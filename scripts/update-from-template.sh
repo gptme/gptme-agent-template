@@ -179,17 +179,12 @@ render() {
     pin="$(tgit ls-tree "$rev" gptme-contrib | awk '{print $3}')"
     got="$(git -C "$WORK/$out/$(basename "$AGENT_DIR")/gptme-contrib" rev-parse HEAD 2>/dev/null || true)"
     if [ -n "$pin" ] && [ "$got" != "$pin" ]; then
-        PIN_PROBLEM="the render at ${rev:0:7} kept gptme-contrib ${got:0:7} instead of the template's ${pin:0:7}, so its shared repairs would be missing."
+        echo "Warning: the render at ${rev:0:7} kept gptme-contrib ${got:0:7}, not the template's ${pin:0:7}; the pin is followed after the merge instead." >&2
     fi
 }
 echo "Rendering both revisions with fork.sh..."
-PIN_PROBLEM=""
 render "$OLD_REV" old
 render "$NEW_REV" new
-if [ -n "$PIN_PROBLEM" ]; then
-    echo "Error: $PIN_PROBLEM Fetch that commit into gptme-contrib and run again." >&2
-    $DRY_RUN || exit 1
-fi
 OLD="$WORK/old/$(basename "$AGENT_DIR")"
 NEW="$WORK/new/$(basename "$AGENT_DIR")"
 
