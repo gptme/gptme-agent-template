@@ -117,7 +117,7 @@ A plain `git merge` of the template does not work: the agent's history starts on
 - a file you changed is merged; where your change and the template's overlap, the file gets conflict markers;
 - files the template added are added, and files it removed are removed only if you never changed them;
 - gptme-contrib follows the template's pin if you still had the old one;
-- the [CHANGELOG.md](./CHANGELOG.md) entries since your revision are printed, for what needs a hand (units, env vars, `~/.profile`).
+- the entries of the template's `CHANGELOG.md` since your revision are printed, for what needs a hand (units, env vars, `~/.profile`).
 
 Without conflicts the result is one commit; `git revert HEAD && git submodule update` brings the old state back. With conflicts, nothing is committed: resolve them and commit, or drop it all with `git reset --hard HEAD && git submodule update`. Afterwards, run `gptme-agent doctor`.
 

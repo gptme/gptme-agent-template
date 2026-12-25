@@ -99,12 +99,15 @@ resolve_rev() {
         # one at its end.
         local until="$rev 23:59:59"
         [[ "$rev" =~ ^[0-9]{4}-[0-9]{2}$ ]] && until="$rev-01 00:00:00"
-        tgit rev-list -1 --first-parent --until="$until" HEAD
+        # along the history of the target revision, not whatever the clone checked out
+        tgit rev-list -1 --first-parent --until="$until" "${NEW_REV:-HEAD}"
     else
         tgit rev-parse --verify --quiet "$rev^{commit}" || tgit rev-parse --verify --quiet "origin/$rev^{commit}"
     fi
 }
 
+NEW_REV=""
+NEW_REV="$(resolve_rev "$TO")" || true
 FROM="${FROM:-$(origin_get revision)}"
 if [ -z "$FROM" ]; then
     # Agents made before .template-origin existed: ask from which month.
@@ -121,7 +124,6 @@ if [ -z "$FROM" ]; then
     fi
 fi
 OLD_REV="$(resolve_rev "$FROM")" || true
-NEW_REV="$(resolve_rev "$TO")" || true
 if [ -z "$OLD_REV" ]; then
     echo "Error: the template has no revision '$FROM'; its history starts $(tgit log --max-parents=0 --format='%cs (%h)' HEAD | tail -1)" >&2
     exit 1
