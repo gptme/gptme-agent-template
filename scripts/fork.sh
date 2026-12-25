@@ -309,6 +309,8 @@ fi
 # Copy base knowledge
 copy_file knowledge/agent-forking.md
 copy_file knowledge/forking-workspace.md
+# The README links to it
+copy_file knowledge/portable-agent-apps.md
 
 # Ship the memory index stub so the directory exists in a fresh fork and
 # scripts/setup-memory.sh has a real bridge target (durability, not gptme
@@ -375,6 +377,23 @@ perl -i -pe 's/<!--(?:autonomous|people|state|projects)-->//g; s/<!--\/(?:autono
 # Copy templates (always included)
 copy_file journal/templates/daily.md
 copy_file tasks/templates/initial-agent-setup.md
+
+# Record what the agent was made from, so scripts/update-from-template.sh can
+# replay this fork at a newer revision and merge only what changed.
+FORK_OPTIONS=()
+[ "$WITH_AUTONOMOUS" = false ] && FORK_OPTIONS+=(--without-autonomous)
+[ "$WITH_PEOPLE" = false ] && FORK_OPTIONS+=(--without-people)
+[ "$WITH_PROJECTS" = false ] && FORK_OPTIONS+=(--without-projects)
+[ "$WITH_STATE" = false ] && FORK_OPTIONS+=(--without-state)
+[ "$WITH_DOTFILES" = false ] && FORK_OPTIONS+=(--no-dotfiles)
+{
+    echo "url=https://github.com/gptme/gptme-agent-template.git"
+    if FORK_REVISION=$(git -C "${SOURCE_DIR}" rev-parse HEAD 2>/dev/null); then
+        echo "revision=${FORK_REVISION}"
+    fi
+    echo "name=${NEW_AGENT}"
+    echo "options=${FORK_OPTIONS[*]}"
+} > "${TARGET_DIR}/.template-origin"
 
 # Initialize git
 (cd "${TARGET_DIR}" && git init)

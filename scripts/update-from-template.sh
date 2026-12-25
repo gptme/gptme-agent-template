@@ -1,0 +1,270 @@
+#!/bin/bash
+# Bring the template's repairs into this agent with one command.
+#
+# The agent was made by fork.sh, which renames and trims what it copies, so a
+# plain `git merge` of the template has no common history and no common text.
+# This script runs fork.sh twice, from the revision the agent was made from and
+# from the new one, with the agent's own name and options, and then does a
+# three-way merge per file: old render (base), this agent (ours), new render
+# (theirs).
+#
+#   - a file the owner never changed is replaced by the new version
+#   - a file both sides changed is merged; overlaps get conflict markers
+#   - a file the template added is added, a file it removed is removed only
+#     when the owner never changed it
+#   - nothing the owner changed is overwritten without being shown
+#
+# Without conflicts the result is one commit; `git revert HEAD` undoes it.
+# The revision, name and options are kept in .template-origin.
+set -euo pipefail
+
+usage() {
+    cat <<'EOF'
+Usage: scripts/update-from-template.sh [--from REV|YYYY-MM[-DD]] [--to REV] [--template URL|DIR] [--dry-run]
+
+  --from      revision the agent was made from (only needed when
+              .template-origin is missing; a month or date picks the last
+              template commit before its end)
+  --to        template revision to update to (default: master)
+  --template  template repository (default: the one in .template-origin)
+  --dry-run   show what would change, write nothing
+EOF
+}
+
+FROM="" TO="master" TEMPLATE="" DRY_RUN=false
+while [[ $# -gt 0 ]]; do
+    case $1 in
+        --from) FROM="$2"; shift 2 ;;
+        --to) TO="$2"; shift 2 ;;
+        --template) TEMPLATE="$2"; shift 2 ;;
+        --dry-run) DRY_RUN=true; shift ;;
+        -h|--help) usage; exit 0 ;;
+        *) echo "Unknown argument: $1" >&2; usage >&2; exit 1 ;;
+    esac
+done
+
+AGENT_DIR="$(git rev-parse --show-toplevel)"
+cd "$AGENT_DIR"
+ORIGIN_FILE=".template-origin"
+
+origin_get() {
+    if [ -f "$ORIGIN_FILE" ]; then sed -n "s/^$1=//p" "$ORIGIN_FILE" | head -1; fi
+}
+
+if [ -n "$(git status --porcelain --ignore-submodules=dirty)" ]; then
+    echo "Error: commit or stash your changes first, so the update is one commit of its own." >&2
+    exit 1
+fi
+
+# fork.sh renames every occurrence of the template's own name in the files it
+# copies, this one included, so the default address is assembled at run time.
+DEFAULT_TEMPLATE="https://github.com/gptme/$(printf '%s-%s-%s' gptme agent template).git"
+TEMPLATE="${TEMPLATE:-$(origin_get url)}"
+TEMPLATE="${TEMPLATE:-$DEFAULT_TEMPLATE}"
+
+NAME="$(origin_get name)"
+if [ -z "$NAME" ]; then
+    NAME="$(sed -n 's/^name *= *"\(.*\)"$/\1/p' gptme.toml 2>/dev/null | head -1)"
+fi
+if [ -z "$NAME" ]; then
+    echo "Error: no agent name in $ORIGIN_FILE or gptme.toml" >&2
+    exit 1
+fi
+
+# Options: recorded, or read off the stubs fork.sh leaves for what it skipped.
+if [ -f "$ORIGIN_FILE" ]; then
+    read -r -a OPTIONS <<< "$(origin_get options)"
+else
+    OPTIONS=()
+    grep -qs "not included" scripts/runs/autonomous/README.md && OPTIONS+=(--without-autonomous)
+    grep -qs "not included" people/README.md && OPTIONS+=(--without-people)
+    grep -qs "not included" projects/README.md && OPTIONS+=(--without-projects)
+    grep -qs "not included" state/README.md && OPTIONS+=(--without-state)
+    [ -d dotfiles ] || OPTIONS+=(--no-dotfiles)
+fi
+
+WORK="$(mktemp -d)"
+trap 'rm -rf "$WORK"' EXIT
+echo "Fetching the template from $TEMPLATE..."
+git clone --quiet "$TEMPLATE" "$WORK/template"
+tgit() { git -C "$WORK/template" "$@"; }
+
+resolve_rev() {
+    local rev="$1"
+    if [[ "$rev" =~ ^[0-9]{4}-[0-9]{2}(-[0-9]{2})?$ ]]; then
+        local until="$rev"
+        # A month means its last day.
+        [[ "$rev" =~ ^[0-9]{4}-[0-9]{2}$ ]] && until="$(date -d "$rev-01 +1 month -1 day" +%F 2>/dev/null || echo "$rev-31")"
+        tgit rev-list -1 --first-parent --until="$until 23:59:59" HEAD
+    else
+        tgit rev-parse --verify --quiet "$rev^{commit}" || tgit rev-parse --verify --quiet "origin/$rev^{commit}"
+    fi
+}
+
+FROM="${FROM:-$(origin_get revision)}"
+if [ -z "$FROM" ]; then
+    # Agents made before .template-origin existed: ask from which month.
+    FIRST="$(git log --reverse --format=%cs | head -1)"
+    GUESS="${FIRST%-*}"
+    if [ -t 0 ]; then
+        echo "This agent does not say which template revision it was made from."
+        read -r -p "From which month is it (YYYY-MM or YYYY-MM-DD, first commit $FIRST)? [$FIRST] " FROM
+        FROM="${FROM:-$FIRST}"
+    else
+        echo "Error: no $ORIGIN_FILE; pass --from with the month the agent was made (its first commit is from $FIRST, try --from $GUESS or --from $FIRST)." >&2
+        exit 1
+    fi
+fi
+OLD_REV="$(resolve_rev "$FROM")" || true
+NEW_REV="$(resolve_rev "$TO")" || true
+if [ -z "$OLD_REV" ] || [ -z "$NEW_REV" ]; then
+    echo "Error: cannot find revision '${FROM}' or '${TO}' in the template" >&2
+    exit 1
+fi
+if [ "$OLD_REV" = "$NEW_REV" ]; then
+    echo "Already at template revision ${NEW_REV:0:7}."
+    exit 0
+fi
+echo "Updating '$NAME' from template ${OLD_REV:0:7} to ${NEW_REV:0:7} (options: ${OPTIONS[*]:-none})"
+
+# Render both revisions the way fork.sh made this agent. HOME is a scratch
+# directory so fork.sh's memory bridge and git config never touch the real
+# ones; gptme-contrib is cloned from this agent's own copy; hook runners and
+# gptodo are stubbed so both renders format and stamp the same way.
+mkdir -p "$WORK/home" "$WORK/bin"
+for stub in prek pre-commit gptodo; do printf '#!/bin/sh\nexit 0\n' > "$WORK/bin/$stub"; chmod +x "$WORK/bin/$stub"; done
+render() {
+    local rev="$1" out="$2"
+    tgit worktree add --quiet --detach "$WORK/src-$out" "$rev"
+    local contrib_env=()
+    if [ -e gptme-contrib/.git ]; then
+        contrib_env=(GIT_CONFIG_COUNT=2
+            GIT_CONFIG_KEY_0="url.$AGENT_DIR/gptme-contrib.insteadOf"
+            GIT_CONFIG_VALUE_0=https://github.com/gptme/gptme-contrib.git
+            GIT_CONFIG_KEY_1=protocol.file.allow GIT_CONFIG_VALUE_1=always)
+    fi
+    env HOME="$WORK/home" PATH="$WORK/bin:$PATH" "${contrib_env[@]}" \
+        GIT_AUTHOR_NAME=template GIT_AUTHOR_EMAIL=template@localhost \
+        GIT_COMMITTER_NAME=template GIT_COMMITTER_EMAIL=template@localhost \
+        "$WORK/src-$out/scripts/fork.sh" "${OPTIONS[@]}" "$WORK/$out/$(basename "$AGENT_DIR")" "$NAME" \
+        > "$WORK/$out.log" 2>&1 || { echo "Error: fork.sh at ${rev:0:7} failed:" >&2; tail -20 "$WORK/$out.log" >&2; exit 1; }
+}
+echo "Rendering both revisions with fork.sh..."
+render "$OLD_REV" old
+render "$NEW_REV" new
+OLD="$WORK/old/$(basename "$AGENT_DIR")"
+NEW="$WORK/new/$(basename "$AGENT_DIR")"
+
+list_files() { (cd "$1" && find . \( -path ./.git -o -path ./gptme-contrib \) -prune -o \( -type f -o -type l \) -print | sed 's|^\./||'); }
+# Same content and same kind (file or link, and the link's target)
+same() {
+    if [ -L "$1" ] || [ -L "$2" ]; then
+        [ -L "$1" ] && [ -L "$2" ] && [ "$(readlink "$1")" = "$(readlink "$2")" ]
+    else
+        [ -f "$1" ] && [ -f "$2" ] && cmp -s "$1" "$2"
+    fi
+}
+take() {  # copy the new version over, keeping links as links
+    $DRY_RUN && return 0
+    mkdir -p "$(dirname "$1")"
+    rm -f "$1"
+    cp -P "$NEW/$1" "$1"
+}
+
+UPDATED=() ADDED=() REMOVED=() MERGED=() CONFLICTS=() SKIPPED=()
+while IFS= read -r f; do
+    [ "$f" = "$ORIGIN_FILE" ] && continue
+    o="$OLD/$f" n="$NEW/$f" a="$AGENT_DIR/$f"
+    if [ -e "$o" ] || [ -L "$o" ]; then
+        if [ -e "$n" ] || [ -L "$n" ]; then
+            same "$o" "$n" && continue                      # template did not change it
+            if same "$a" "$n"; then continue                 # owner already has it
+            elif same "$a" "$o"; then take "$f"; UPDATED+=("$f")
+            elif [ ! -e "$a" ] && [ ! -L "$a" ]; then SKIPPED+=("$f (you deleted it; the template changed it)")
+            elif [ -L "$a" ] || [ -L "$o" ] || [ -L "$n" ]; then SKIPPED+=("$f (a link both changed; the template's is $(readlink "$n" 2>/dev/null || echo 'a file'))")
+            else
+                if $DRY_RUN; then
+                    git merge-file -p -q "$a" "$o" "$n" >/dev/null && MERGED+=("$f") || CONFLICTS+=("$f")
+                else
+                    git merge-file -q -L "yours" -L "template ${OLD_REV:0:7}" -L "template ${NEW_REV:0:7}" "$a" "$o" "$n" \
+                        && MERGED+=("$f") || CONFLICTS+=("$f")
+                fi
+            fi
+        else  # the template removed it
+            if same "$a" "$o"; then $DRY_RUN || rm -f "$a"; REMOVED+=("$f")
+            elif [ -e "$a" ] || [ -L "$a" ]; then SKIPPED+=("$f (the template removed it; you changed it, so it stays)")
+            fi
+        fi
+    else  # the template added it
+        if [ ! -e "$a" ] && [ ! -L "$a" ]; then take "$f"; ADDED+=("$f")
+        elif ! same "$a" "$n"; then
+            if [ -f "$a" ] && [ ! -L "$a" ] && [ ! -L "$n" ]; then
+                if $DRY_RUN; then CONFLICTS+=("$f")
+                else
+                    git merge-file -q -L "yours" -L "nothing" -L "template ${NEW_REV:0:7}" "$a" /dev/null "$n" \
+                        && MERGED+=("$f") || CONFLICTS+=("$f")
+                fi
+            else
+                SKIPPED+=("$f (the template added it; you already have something else there)")
+            fi
+        fi
+    fi
+done < <({ list_files "$OLD"; list_files "$NEW"; } | sort -u)
+
+# gptme-contrib: follow the template's pin when the agent still has the old one.
+CONTRIB_NOTE=""
+OLD_PIN="$(git -C "$OLD" ls-files -s gptme-contrib | awk '{print $2}')"
+NEW_PIN="$(git -C "$NEW" ls-files -s gptme-contrib | awk '{print $2}')"
+MY_PIN="$(git ls-files -s gptme-contrib | awk '{print $2}')"
+if [ -n "$NEW_PIN" ] && [ "$OLD_PIN" != "$NEW_PIN" ] && [ "$MY_PIN" != "$NEW_PIN" ]; then
+    if [ "$MY_PIN" = "$OLD_PIN" ] && ! $DRY_RUN \
+        && (git -C gptme-contrib fetch --quiet origin && git -C gptme-contrib checkout --quiet "$NEW_PIN") 2>/dev/null; then
+        CONTRIB_NOTE="gptme-contrib: ${OLD_PIN:0:7} -> ${NEW_PIN:0:7}"
+    else
+        CONTRIB_NOTE="gptme-contrib: the template now pins ${NEW_PIN:0:7}, you have ${MY_PIN:0:7}; not changed"
+    fi
+fi
+
+show() { local title="$1"; shift; [ $# -gt 0 ] || return 0; echo "$title ($#):"; printf '  %s\n' "$@"; }
+echo
+show "Taken over (you never changed them)" "${UPDATED[@]}"
+show "Added" "${ADDED[@]}"
+show "Removed (you never changed them)" "${REMOVED[@]}"
+show "Merged with your changes" "${MERGED[@]}"
+show "CONFLICTS, marked in the file" "${CONFLICTS[@]}"
+show "Left alone, look at them yourself" "${SKIPPED[@]}"
+[ -n "$CONTRIB_NOTE" ] && echo "$CONTRIB_NOTE"
+
+# What the code cannot do: the change list's entries since the old revision.
+NOTES="$(tgit diff --no-color -U0 "$OLD_REV" "$NEW_REV" -- CHANGELOG.md | sed -n 's/^+\(## [0-9].*\|- \*\*.*\)/\1/p')"
+if [ -n "$NOTES" ]; then
+    echo
+    echo "Change list entries since ${OLD_REV:0:7} (CHANGELOG.md); check the ones that need a hand:"
+    while IFS= read -r line; do echo "  $line"; done <<< "$NOTES"
+fi
+
+$DRY_RUN && { echo; echo "Dry run: nothing written."; exit 0; }
+
+{
+    echo "url=$TEMPLATE"
+    echo "revision=$NEW_REV"
+    echo "name=$NAME"
+    echo "options=${OPTIONS[*]}"
+} > "$ORIGIN_FILE"
+
+MSG="chore: update from template ${OLD_REV:0:7}..${NEW_REV:0:7}"
+git add -A
+if [ ${#CONFLICTS[@]} -gt 0 ]; then
+    git reset --quiet -- "${CONFLICTS[@]}"
+    echo
+    echo "Resolve the conflicts, then: git add ${CONFLICTS[*]} && git commit -m \"$MSG\""
+    echo "To give up instead: git reset --hard HEAD"
+    exit 2
+fi
+if git diff --cached --quiet; then
+    echo "Nothing to commit."
+    exit 0
+fi
+git commit --quiet -m "$MSG" || { echo "The commit was refused (a hook?); the update is staged: fix it, then git commit -m \"$MSG\"" >&2; exit 1; }
+echo
+echo "Committed $(git rev-parse --short HEAD) \"$MSG\". To undo it: git revert HEAD"
