@@ -95,9 +95,13 @@ else
     [ -d dotfiles ] || OPTIONS+=(--no-dotfiles)
 fi
 
+# An https address can carry a token (https://user:token@host/...): never
+# print it or write it into .template-origin, which is committed.
+redact_url() { printf '%s' "$1" | sed -E 's#^(https?://)[^/@]*@#\1#'; }
+
 WORK="$(mktemp -d)"
 trap 'rm -rf "$WORK"' EXIT
-echo "Fetching the template from $TEMPLATE..."
+echo "Fetching the template from $(redact_url "$TEMPLATE")..."
 git clone --quiet "$TEMPLATE" "$WORK/template"
 tgit() { git -C "$WORK/template" "$@"; }
 
@@ -302,7 +306,14 @@ while IFS= read -r f; do
             fi
         fi
     else  # the template added it
-        if [ ! -e "$a" ] && [ ! -L "$a" ]; then take "$f"; ADDED+=("$f")
+        if [ ! -e "$a" ] && [ ! -L "$a" ]; then
+            # An early --from also lists files the agent got at its fork. One
+            # deleted by a commit other than an update was deleted by its owner.
+            deleted_by="$(git log -1 --diff-filter=D --format=%s HEAD -- ":(top,literal)$f" 2>/dev/null || true)"
+            if [ -n "$deleted_by" ] && [[ "$deleted_by" != "chore: update from template "* ]]; then
+                SKIPPED+=("$f (you deleted it; the template has it)")
+            else take "$f"; ADDED+=("$f")
+            fi
         elif same "$a" "$n"; then continue
         elif [ -L "$a" ] || [ -L "$n" ] || [ ! -f "$a" ] || git check-ignore -q -- "$f"; then
             SKIPPED+=("$f (the template added it; yours is ignored, not a regular file, or one is a link)")
@@ -397,7 +408,12 @@ RECORDED_URL="$(origin_get url)"
 OWN_TEMPLATE="$(origin_get own_template)"
 # An explicit --template is a choice to keep, not a one-off: the next run
 # would otherwise fall back to the template on GitHub.
-if [ -n "$TEMPLATE_ARG" ]; then RECORDED_URL="$TEMPLATE_ARG"; OWN_TEMPLATE=""; fi
+if [ -n "$TEMPLATE_ARG" ]; then
+    RECORDED_URL="$(redact_url "$TEMPLATE_ARG")"; OWN_TEMPLATE=""
+    if [ "$RECORDED_URL" != "$TEMPLATE_ARG" ]; then
+        echo "Recorded the template's address without its credentials; give them to git with a credential helper."
+    fi
+fi
 # Construct the name, as above: fork.sh replaces the literal template name.
 OFFICIAL_PATH="gptme/$(printf '%s-%s-%s' gptme agent template)"
 case "${RECORDED_URL%.git}" in
@@ -421,6 +437,17 @@ fi
 } > "$ORIGIN_FILE"
 
 MSG="chore: update from template ${OLD_REV:0:7}..${NEW_REV:0:7}"
+# The next run starts from the new revision and will not offer these files
+# again, so the update's commit keeps the list.
+MSG_FILE="$(git rev-parse --absolute-git-dir)/template-update-msg"
+{
+    echo "$MSG"
+    if [ ${#SKIPPED[@]} -gt 0 ]; then
+        printf '\nLeft alone, look at them yourself:\n'
+        printf '  %s\n' "${SKIPPED[@]}"
+    fi
+} > "$MSG_FILE"
+MSG_FILE_Q="$(printf '%q' "$MSG_FILE")"
 # Stage only what this update touched: another session may write to the same
 # checkout while the renders run, and the commit (and its revert) is the update's.
 TOUCHED+=("$ORIGIN_FILE")
@@ -460,7 +487,7 @@ if [ ${#CONFLICTS[@]} -gt 0 ]; then
         kept="Not restored, it holds other files: $r. Move them away, then: $back"
         GIVE_UP+=" && { test ! -e $(printf '%q' "$AGENT_DIR/$r") || { echo $(printf '%q' "$kept") >&2; false; }; } && $back"
     done
-    echo "Resolve the conflicts, then: git commit -m \"$MSG\" --pathspec-from-file=$PATHS_FILE_Q"
+    echo "Resolve the conflicts, then: git commit -F $MSG_FILE_Q --pathspec-from-file=$PATHS_FILE_Q"
     echo "To give up instead: $GIVE_UP && git submodule update"
     exit 2
 fi
@@ -469,6 +496,6 @@ if git diff --cached --quiet -- "${OURS[@]}"; then
     exit 0
 fi
 # Only these paths: the index may hold what another session staged meanwhile.
-git commit --quiet -m "$MSG" -- "${COMMIT[@]}" || { echo "The commit was refused (a hook?); the update is staged: fix it, then git commit -m \"$MSG\"" >&2; exit 1; }
+git commit --quiet -F "$MSG_FILE" -- "${COMMIT[@]}" || { echo "The commit was refused (a hook?); the update is staged: fix it, then git commit -F $MSG_FILE_Q" >&2; exit 1; }
 echo
 echo "Committed $(git rev-parse --short HEAD) \"$MSG\". To undo it: git revert HEAD && git submodule update"

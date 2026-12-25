@@ -741,3 +741,83 @@ def test_fork_of_an_unpacked_template_records_no_revision(tmp_path: Path) -> Non
 
     assert fork.returncode == 0, fork.stdout + fork.stderr
     assert "revision=" not in (agent / ".template-origin").read_text()
+
+
+def test_a_token_in_the_template_address_is_not_printed_or_recorded(
+    tmp_path: Path,
+) -> None:
+    env, tpl, agent = _setup(tmp_path)
+    url = "https://rover:tok3n@example.invalid/tpl.git"
+    with Path(env["GIT_CONFIG_GLOBAL"]).open("a") as f:
+        f.write(f'[url "{tpl}"]\n  insteadOf = {url}\n')
+    result = _update(agent, url, env)
+    out = result.stdout + result.stderr
+    assert result.returncode == 0, out
+    assert "tok3n" not in out
+    origin = (agent / ".template-origin").read_text()
+    assert "url=https://example.invalid/tpl.git" in origin, origin
+    assert "tok3n" not in _git("log", "-p", "-1", cwd=agent, env=env)
+
+
+def test_files_left_alone_are_listed_in_the_update_commit(tmp_path: Path) -> None:
+    env, tpl, agent = _setup(tmp_path)
+    _git("rm", "-q", "scripts/README.md", cwd=agent, env=env)
+    _git("commit", "-qm", "not needed here", cwd=agent, env=env)
+    with (tpl / "scripts/README.md").open("a") as f:
+        f.write("\nrepaired\n")
+    _git("commit", "-qam", "repair the readme", cwd=tpl, env=env)
+    result = _update(agent, tpl, env)
+    assert result.returncode == 0, result.stdout + result.stderr
+    message = _git("log", "-1", "--format=%B", cwd=agent, env=env)
+    assert message.startswith("chore: update from template "), message
+    assert "scripts/README.md (you deleted it; the template changed it)" in message
+
+
+def _update_from(
+    agent: Path, tpl: Path, env: dict[str, str], base: str
+) -> subprocess.CompletedProcess[str]:
+    return subprocess.run(
+        ["bash", "scripts/update-from-template.sh", "--template", str(tpl)]
+        + ["--from", base],
+        cwd=agent,
+        env=env,
+        stdin=subprocess.DEVNULL,
+        capture_output=True,
+        text=True,
+        timeout=600,
+    )
+
+
+def test_an_early_base_does_not_bring_back_a_file_the_owner_deleted(
+    tmp_path: Path,
+) -> None:
+    env, tpl, agent = _setup(tmp_path)
+    early = _git("rev-parse", "HEAD~1", cwd=tpl, env=env).strip()
+    first = _update(agent, tpl, env)
+    assert first.returncode == 0, first.stdout + first.stderr
+    _git("rm", "-q", "scripts/new-helper.sh", cwd=agent, env=env)
+    _git("commit", "-qm", "I do not want the helper", cwd=agent, env=env)
+
+    result = _update_from(agent, tpl, env, early)
+    out = result.stdout + result.stderr
+    assert result.returncode == 0, out
+    assert not (agent / "scripts/new-helper.sh").exists(), out
+    assert "scripts/new-helper.sh (you deleted it; the template has it)" in out
+
+
+def test_a_file_an_update_removed_comes_back_when_the_template_restores_it(
+    tmp_path: Path,
+) -> None:
+    env, tpl, agent = _setup(tmp_path)
+    assert _update(agent, tpl, env).returncode == 0
+    _git("rm", "-q", "scripts/new-helper.sh", cwd=tpl, env=env)
+    _git("commit", "-qm", "drop the helper", cwd=tpl, env=env)
+    assert _update(agent, tpl, env).returncode == 0
+    assert not (agent / "scripts/new-helper.sh").exists()
+    (tpl / "scripts/new-helper.sh").write_text("#!/bin/sh\necho back\n")
+    _git("add", "scripts/new-helper.sh", cwd=tpl, env=env)
+    _git("commit", "-qm", "restore the helper", cwd=tpl, env=env)
+
+    result = _update(agent, tpl, env)
+    assert result.returncode == 0, result.stdout + result.stderr
+    assert (agent / "scripts/new-helper.sh").read_text() == "#!/bin/sh\necho back\n"

@@ -119,7 +119,7 @@ A plain `git merge` of the template does not work: the agent's history starts on
 - gptme-contrib follows the template's pin if you still had the old one;
 - the entries of the template's `CHANGELOG.md` since your revision are printed, for what needs a hand (units, env vars, `~/.profile`).
 
-Without conflicts the result is one commit; `git revert HEAD && git submodule update` brings the old state back. With conflicts, nothing is committed: resolve them and commit, or drop it all with the `git restore` command it prints. Afterwards, run `gptme-agent doctor`.
+Without conflicts the result is one commit; `git revert HEAD && git submodule update` brings the old state back. Files it leaves alone (a link or binary both sides changed, one you deleted that the template changed) are not offered again by later updates; they are listed at the end of its output and in that commit's message. With conflicts, nothing is committed: resolve them and commit, or drop it all with the `git restore` command it prints. Afterwards, run `gptme-agent doctor`.
 
 The revision, name and fork options live in `.template-origin`. An agent made before that file existed is asked the day or month it was made (or pass `--from 2026-11-20`); when unsure, give an earlier one: it can only mean more conflicts, while a later one quietly undoes repairs.
 
