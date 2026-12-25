@@ -26,7 +26,8 @@ Usage: scripts/update-from-template.sh [--from REV|YYYY-MM[-DD]] [--to REV] [--t
               .template-origin is missing; a month or date picks the last
               template commit before its end)
   --to        template revision to update to (default: master)
-  --template  template repository (default: the one in .template-origin)
+  --template  template repository (default: url= in .template-origin, else
+              the template on GitHub)
   --dry-run   show what would change, write nothing
 EOF
 }
@@ -236,7 +237,9 @@ show "Left alone, look at them yourself" "${SKIPPED[@]}"
 [ -n "$CONTRIB_NOTE" ] && echo "$CONTRIB_NOTE"
 
 # What the code cannot do: the change list's entries since the old revision.
-NOTES="$(tgit diff --no-color -U0 "$OLD_REV" "$NEW_REV" -- CHANGELOG.md | sed -n 's/^+\(## [0-9].*\|- \*\*.*\)/\1/p')"
+# Added lines of dated entries only; the format example above them is skipped.
+NOTES="$(tgit diff --no-color -U0 "$OLD_REV" "$NEW_REV" -- CHANGELOG.md \
+    | sed -n 's/^+\(## [0-9].*\|- \*\*.*\)/\1/p' | sed -n '/^## [0-9]/,$p')"
 if [ -n "$NOTES" ]; then
     echo
     echo "Change list entries since ${OLD_REV:0:7} (CHANGELOG.md); check the ones that need a hand:"
@@ -245,8 +248,11 @@ fi
 
 $DRY_RUN && { echo; echo "Dry run: nothing written."; exit 0; }
 
+# The address is kept only when someone wrote one in: the default would trip
+# the check-names hook, which refuses the template's name in a fork.
+RECORDED_URL="$(origin_get url)"
 {
-    echo "url=$TEMPLATE"
+    if [ -n "$RECORDED_URL" ]; then echo "url=$RECORDED_URL"; fi
     echo "revision=$NEW_REV"
     echo "name=$NAME"
     echo "options=${OPTIONS[*]}"
