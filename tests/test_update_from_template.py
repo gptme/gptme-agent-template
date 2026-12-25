@@ -692,3 +692,27 @@ def test_add_add_keeps_the_owners_executable_bit(tmp_path: Path) -> None:
     result = _update(agent, tpl, env)
     assert result.returncode == 2, result.stdout + result.stderr
     assert helper.stat().st_mode & 0o111 == 0
+
+
+def test_fork_of_an_unpacked_template_records_no_revision(tmp_path: Path) -> None:
+    env = _fork_env(tmp_path)
+    home = tmp_path / "versioned-home"
+    home.mkdir()
+    _git("init", "-q", cwd=home, env=env)
+    _git("commit", "-q", "--allow-empty", "-m", "unrelated", cwd=home, env=env)
+    unpacked = home / "template"
+    shutil.copytree(
+        TEMPLATE, unpacked, ignore=shutil.ignore_patterns(".git"), symlinks=True
+    )
+    agent = tmp_path / "rover"
+
+    fork = subprocess.run(
+        ["bash", str(unpacked / "scripts/fork.sh"), str(agent), "Rover"],
+        env=env,
+        capture_output=True,
+        text=True,
+        timeout=300,
+    )
+
+    assert fork.returncode == 0, fork.stdout + fork.stderr
+    assert "revision=" not in (agent / ".template-origin").read_text()

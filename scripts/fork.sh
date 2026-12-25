@@ -389,7 +389,9 @@ FORK_OPTIONS=()
 # No url= line: the template's name in a fork trips the check-names hook, and
 # the update script knows the address. Add one for a template of your own.
 {
-    if FORK_REVISION=$(git -C "${SOURCE_DIR}" rev-parse HEAD 2>/dev/null); then
+    # An unpacked archive inside another repository would record that one's HEAD
+    if [ -z "$(git -C "${SOURCE_DIR}" rev-parse --show-prefix 2>/dev/null)" ] \
+        && FORK_REVISION=$(git -C "${SOURCE_DIR}" rev-parse HEAD 2>/dev/null); then
         echo "revision=${FORK_REVISION}"
     fi
     echo "name=${NEW_AGENT}"
