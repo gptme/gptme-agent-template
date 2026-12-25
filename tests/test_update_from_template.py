@@ -433,6 +433,27 @@ def test_the_commands_shown_for_a_conflict_leave_other_work_alone(
     assert (after == before) == choice.startswith("To give up")
 
 
+def test_conflict_commands_quote_linked_worktree_path_with_spaces(
+    tmp_path: Path,
+) -> None:
+    env, tpl, agent = _setup(tmp_path)
+    spaced_root = tmp_path / "my agents"
+    spaced_root.mkdir()
+    spaced_agent = spaced_root / agent.name
+    agent.rename(spaced_agent)
+    wt = tmp_path / "wt"
+    _git("worktree", "add", "-b", "wt-conflict", str(wt), cwd=spaced_agent, env=env)
+    _replace(wt / RUNNER, HEADER, "# my own runner")
+    _git("commit", "-qam", "my overlapping change", cwd=wt, env=env)
+
+    result = _update(wt, tpl, env)
+    assert result.returncode == 2, result.stdout + result.stderr
+
+    give_up = result.stdout.split("To give up instead: ")[1].splitlines()[0]
+    subprocess.run(["bash", "-c", give_up], cwd=wt, env=env, check=True)
+    assert _git("status", "--porcelain", cwd=wt, env=env) == ""
+
+
 def test_an_address_check_names_refuses_is_not_recorded(tmp_path: Path) -> None:
     env, tpl, agent = _setup(tmp_path)
     named = tmp_path / "gptme-agent-template"

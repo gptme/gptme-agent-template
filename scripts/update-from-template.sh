@@ -413,8 +413,9 @@ if [ ${#CONFLICTS[@]} -gt 0 ]; then
     # Both commands name the update's paths only, like the commit below.
     PATHS_FILE="$(git rev-parse --git-path template-update-paths)"
     printf '%s\n' "${OURS[@]}" > "$PATHS_FILE"
-    echo "Resolve the conflicts, then: git commit -m \"$MSG\" --pathspec-from-file=$PATHS_FILE"
-    echo "To give up instead: git restore --source=HEAD --staged --worktree --pathspec-from-file=$PATHS_FILE && git submodule update"
+    PATHS_FILE_Q="$(printf '%q' "$PATHS_FILE")"
+    echo "Resolve the conflicts, then: git commit -m \"$MSG\" --pathspec-from-file=$PATHS_FILE_Q"
+    echo "To give up instead: git restore --source=HEAD --staged --worktree --pathspec-from-file=$PATHS_FILE_Q && git submodule update"
     exit 2
 fi
 if git diff --cached --quiet -- "${OURS[@]}"; then
