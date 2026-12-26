@@ -566,9 +566,12 @@ def test_prompt_names_one_journal_layout(tmp_path: Path) -> None:
     _setup_workspace(tmp_path)
     prompt_copy = tmp_path / "prompt.txt"
     (tmp_path / "bin" / "gptme").write_text(
-        f"#!/bin/bash\ncp \"${{@: -1}}\" '{prompt_copy}'\n"
+        # gptme sends a file's text only for @path, a bare path as it stands
+        f'#!/bin/bash\nlast="${{@: -1}}"\n'
+        f"[[ $last == @* ]] && cp \"${{last#@}}\" '{prompt_copy}'\n"
     )
-    assert _run(tmp_path).returncode == 0
+    result = _run(tmp_path)
+    assert result.returncode == 0, "gptme was not given the prompt's text"
     prompt = prompt_copy.read_text()
     assert "git-safe-commit journal/<today>/*.md" in prompt
     assert f"{tmp_path}/journal/YYYY-MM-DD/topic.md" in prompt
