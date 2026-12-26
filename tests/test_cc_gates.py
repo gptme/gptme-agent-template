@@ -880,3 +880,34 @@ def test_requested_run_skips_the_gates_once(
     ran.unlink()
     assert _run(tmp_path) == 0
     assert not ran.exists(), "a later scheduled run skipped the gate too"
+
+
+@pytest.mark.parametrize("step", ["quota-gate", "session-gate", "pull", "prompt"])
+def test_background_process_of_a_step_does_not_keep_the_lock(
+    tmp_path: Path, step: str
+) -> None:
+    """A tmux server from the quota check would block every later run."""
+    _setup_workspace(tmp_path)
+    pid_file = tmp_path / "background.pid"
+    leave = f'sleep 60 >/dev/null 2>&1 &\necho $! > "{pid_file}"\n'
+    contrib = tmp_path / "gptme-contrib" / "scripts"
+    if step == "quota-gate":
+        (contrib / "quota-gate.sh").write_text(f"quota_gate_check() {{\n{leave}}}\n")
+    elif step == "session-gate":
+        (contrib / "runs" / "autonomous" / "session-gate.py").write_text(
+            "import os, sys\n" f"os.system({leave!r})\n" "sys.exit(1)\n"
+        )
+    elif step == "pull":
+        (tmp_path / "bin" / "git").write_text(
+            f'#!/bin/bash\nif [ "$1" = pull ]; then\n{leave}fi\nexit 0\n'
+        )
+    else:
+        prompt = tmp_path / "scripts" / "build-system-prompt.sh"
+        prompt.write_text(prompt.read_text() + leave)
+    try:
+        assert _run(tmp_path) == 0
+        os.kill(int(pid_file.read_text()), 0)  # still running
+        lock = str(_lockfile(tmp_path))
+        assert subprocess.run(["flock", "-n", lock, "true"]).returncode == 0
+    finally:
+        os.kill(int(pid_file.read_text()), signal.SIGKILL)
