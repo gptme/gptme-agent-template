@@ -37,6 +37,18 @@ do not add notes or footers between entries or after the last one.
 
 ## Entries
 
+## 2026-12-26 - Agent messages: mail has its own quota ceiling, and your own commands fit in
+
+- **Action:** optional
+- **Source:** #206
+- **Do:** If you use event-driven inbox pickup, note that message sessions now start until the weekly quota is used up, not only until 90%. To keep the old ceiling, set `AGENT_MSG_QUOTA_WEEKLY_THRESHOLD=0.90` in the service. If you run your own trigger because you list or launch differently, see `AGENT_MSG_PENDING_CMD` and `AGENT_MSG_RUN_CMD` in `scripts/runs/agent-msg/README.md`.
+
+## 2026-12-26 - Runners: a leftover helper process no longer keeps the run lock
+
+- **Action:** recommended
+- **Source:** the PR that adds this entry (lock fds, #119)
+- **Do:** Copy `scripts/runs/autonomous/autonomous-run-cc.sh` and, if you use event-driven inbox pickup, `scripts/runs/agent-msg/agent-msg-run.sh`, keeping your own configuration. Before this, a process the quota check, context script or `git pull` left behind (for example a tmux server) kept the lock when the script was started outside systemd, and later runs were refused until it ended.
+
 ## 2026-12-26 - Lessons: a new agent gets all of the template's lessons
 
 - **Action:** optional

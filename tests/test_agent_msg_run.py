@@ -5,9 +5,11 @@ gptmail, claude and build-system-prompt.sh are stubs, so no model session starts
 
 from __future__ import annotations
 
+import contextlib
 import json
 import os
 import shutil
+import signal
 import stat
 import re
 import subprocess
@@ -63,7 +65,7 @@ def _workspace(tmp_path: Path, pending: list[str]) -> dict:
         k: v
         for k, v in os.environ.items()
         if k not in ("AGENT_DISPATCH_CAUSE", "INVOCATION_ID")
-        and not k.startswith("AGENT_MSG_")
+        and not k.startswith(("AGENT_MSG_", "QUOTA_GATE_"))
     }
     env.update(
         {
@@ -770,3 +772,153 @@ def test_non_numeric_attempt_counter_is_not_evaluated(tmp_path: Path) -> None:
     assert r.returncode == 0, r.stderr
     assert not marker.exists()
     assert _launch_count(w) == 1
+
+
+def test_custom_pending_cmd_lists_and_validates_filenames(tmp_path: Path) -> None:
+    msg2 = "20261117-120100-000002-erik-Second.md"
+    w = _workspace(tmp_path, [MSG, msg2])
+    # Default gptmail stub would return both; custom command filters to msg2 only
+    # and includes a bad filename that must be ignored.
+    w["env"]["AGENT_MSG_PENDING_CMD"] = f"printf '{msg2}\\n../escape.md\\n\\n'"
+    r = _run(w)
+    assert r.returncode == 0, r.stderr
+    assert _launch_count(w) == 1
+    assert f"msg={msg2}" in r.stdout
+    assert f"msg={MSG}" not in r.stdout
+    assert "ignoring pending row" in r.stdout
+
+
+def test_custom_pending_cmd_failure_exits_nonzero(tmp_path: Path) -> None:
+    w = _workspace(tmp_path, [MSG])
+    w["env"]["AGENT_MSG_PENDING_CMD"] = "echo 'boom' >&2; exit 2"
+    r = _run(w)
+    assert r.returncode == 1
+    assert "AGENT_MSG_PENDING_CMD failed" in r.stdout
+    assert _launch_count(w) == 0
+
+
+def test_custom_pending_cmd_that_fails_inside_a_pipeline_is_an_error(
+    tmp_path: Path,
+) -> None:
+    """An empty list would also drop the attempt counters."""
+    w = _workspace(tmp_path, [MSG])
+    attempts = tmp_path / "state" / "attempts" / MSG
+    attempts.parent.mkdir(parents=True)
+    attempts.write_text("2\n")
+    w["env"]["AGENT_MSG_PENDING_CMD"] = "false | sed p"
+    r = _run(w)
+    assert r.returncode == 1
+    assert "AGENT_MSG_PENDING_CMD failed" in r.stdout
+    assert attempts.read_text() == "2\n"
+
+
+def test_name_listed_twice_uses_up_no_attempt_when_busy(tmp_path: Path) -> None:
+    w = _workspace(tmp_path, [MSG])
+    w["env"]["AGENT_MSG_PENDING_CMD"] = f"echo {MSG}; echo {MSG}"
+    w["env"]["AGENT_MSG_RUN_CMD"] = "exit 75"
+    r = _run(w)
+    assert r.returncode == 0, r.stderr
+    assert r.stdout.count("dispatch: msg=") == 1
+    assert not (tmp_path / "state" / "attempts" / MSG).exists()
+
+
+def test_custom_run_cmd_receives_files_and_skips_sysprompt(tmp_path: Path) -> None:
+    w = _workspace(tmp_path, [MSG])
+    # Break build-system-prompt.sh to prove custom runner does not require it.
+    _exe(tmp_path / "ws" / "scripts" / "build-system-prompt.sh", "exit 1\n")
+    out_file = tmp_path / "custom-run.out"
+    w["env"]["AGENT_MSG_RUN_CMD"] = (
+        f'printf "args=%s\\nfiles=%s\\nmodel=%s\\n" "$*" "$AGENT_MSG_FILES" "$AGENT_MSG_MODEL" > "{out_file}"'
+    )
+    r = _run(w)
+    assert r.returncode == 0, r.stderr
+    assert _launch_count(w) == 0  # default claude stub was not invoked
+    text = out_file.read_text()
+    assert f"args={MSG}" in text
+    assert f"files={MSG}" in text
+    assert "model=sonnet" in text
+    assert (tmp_path / "state" / "attempts" / MSG).read_text().strip() == "1"
+
+
+def test_run_cmd_exit_75_busy_restores_attempts_without_backoff(
+    tmp_path: Path,
+) -> None:
+    w = _workspace(tmp_path, [MSG])
+    w["env"]["AGENT_MSG_RUN_CMD"] = "exit 75"
+    r = _run(w)
+    assert r.returncode == 0, r.stderr
+    assert "runner reported busy (exit 75)" in r.stdout
+    assert not (tmp_path / "state" / "attempts" / MSG).exists()
+    assert not (tmp_path / "state" / "failures").exists()
+
+
+def test_quota_gate_uses_inbox_weekly_threshold_and_can_be_disabled(
+    tmp_path: Path,
+) -> None:
+    w = _workspace(tmp_path, [MSG])
+    seen = tmp_path / "seen-threshold.txt"
+    gate = tmp_path / "quota-gate.sh"
+    gate.write_text(
+        f'quota_gate_check() {{ echo "$QUOTA_GATE_WEEKLY_THRESHOLD:$QUOTA_GATE_SESSION_THRESHOLD" > "{seen}"; return 0; }}\n'
+    )
+    w["env"]["AGENT_MSG_QUOTA_GATE_SCRIPT"] = str(gate)
+    w["env"]["AGENT_MSG_QUOTA_SESSION_THRESHOLD"] = "0.95"
+    r = _run(w)
+    assert r.returncode == 0, r.stderr
+    assert seen.read_text().strip() == "1.00:0.95"
+    assert _launch_count(w) == 1
+
+    # A ceiling set for the gate itself is kept; the inbox's own one wins over it.
+    w["env"]["QUOTA_GATE_WEEKLY_THRESHOLD"] = "0.80"
+    assert _run(w).returncode == 0
+    assert seen.read_text().strip() == "0.80:0.95"
+    w["env"]["AGENT_MSG_QUOTA_WEEKLY_THRESHOLD"] = "0.97"
+    assert _run(w).returncode == 0
+    assert seen.read_text().strip() == "0.97:0.95"
+
+    # Disabling the quota gate skips sourcing it even when it would block.
+    w2 = _workspace(tmp_path / "disabled", [MSG])
+    w2["env"]["AGENT_MSG_QUOTA_GATE_SCRIPT"] = str(
+        _quota_gate(tmp_path / "disabled", False)
+    )
+    w2["env"]["AGENT_MSG_QUOTA_GATE"] = "0"
+    r2 = _run(w2)
+    assert r2.returncode == 0, r2.stderr
+    assert "quota gate disabled" in r2.stdout
+    assert _launch_count(w2) == 1
+
+
+def _lock_is_free(lock: Path) -> bool:
+    return subprocess.run(["flock", "-n", str(lock), "true"]).returncode == 0
+
+
+@pytest.mark.parametrize("helper", ["gptmail", "quota-gate", "build-system-prompt"])
+def test_background_process_of_a_helper_does_not_keep_the_locks(
+    tmp_path: Path, helper: str
+) -> None:
+    """The quota check can start a tmux server and the context script a fetch."""
+    w = _workspace(tmp_path, [MSG])
+    w["env"]["AGENT_MSG_SINGLE_LANE"] = "1"
+    pid_file = tmp_path / "background.pid"
+    leave = f'sleep 60 >/dev/null 2>&1 &\necho $! > "{pid_file}"\n'
+    gate = _quota_gate(tmp_path, True)
+    w["env"]["AGENT_MSG_QUOTA_GATE_SCRIPT"] = str(gate)
+    if helper == "quota-gate":
+        gate.write_text(f"quota_gate_check() {{\n{leave}}}\n")
+    else:
+        path = (
+            Path(w["env"]["GPTMAIL_BIN"])
+            if helper == "gptmail"
+            else w["script"].parents[2] / "build-system-prompt.sh"
+        )
+        path.write_text(path.read_text() + leave)
+    try:
+        assert _run(w).returncode == 0
+        assert _launch_count(w) == 1
+        os.kill(int(pid_file.read_text()), 0)  # still running
+        assert _lock_is_free(tmp_path / "slot.lock")
+        assert _lock_is_free(w["autonomous_lock"])
+    finally:
+        # Must not hide the real failure when the step never got this far.
+        with contextlib.suppress(FileNotFoundError, ProcessLookupError):
+            os.kill(int(pid_file.read_text()), signal.SIGKILL)

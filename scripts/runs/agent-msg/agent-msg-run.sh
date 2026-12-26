@@ -31,6 +31,15 @@ SCRIPT_TIMEOUT="${AGENT_MSG_TIMEOUT:-1200}" # 20 minutes
 MAX_ATTEMPTS="${AGENT_MSG_MAX_ATTEMPTS:-3}"
 GPTMAIL_BIN="${GPTMAIL_BIN:-gptmail}"
 CLAUDE_BIN="${CLAUDE_BIN:-claude}"
+# Optional overrides for agents with custom pending filters or session launchers.
+PENDING_CMD="${AGENT_MSG_PENDING_CMD:-}"
+RUN_CMD="${AGENT_MSG_RUN_CMD:-}"
+# Separate quota ceiling for inbox runs (default 1.00 = only block at 100%
+# weekly exhaustion, not the 0.90 autonomous threshold; a ceiling already set for
+# the gate itself is kept). Set AGENT_MSG_QUOTA_GATE=0
+# to disable quota gating for inbox runs.
+QUOTA_GATE_ENABLED="${AGENT_MSG_QUOTA_GATE:-1}"
+QUOTA_WEEKLY_THRESHOLD="${AGENT_MSG_QUOTA_WEEKLY_THRESHOLD:-${QUOTA_GATE_WEEKLY_THRESHOLD:-1.00}}"
 # =======================================
 
 NAME_LC="${AGENT_NAME,,}"
@@ -52,6 +61,9 @@ if ! command -v flock >/dev/null 2>&1; then
     log "ERROR: flock is required (util-linux); install it and check the service PATH"
     exit 1
 fi
+# Helpers that may leave a background process behind (a tmux server, a fetch) are
+# started with the lock fds closed: such a process would hold the slot as long as
+# it lives. systemd ends it with the unit; a run by hand does not.
 exec 9>"$LOCKFILE"
 SLOT_RC=0
 flock -n -E 75 9 || SLOT_RC=$?
@@ -64,25 +76,36 @@ elif [ "$SLOT_RC" -ne 0 ]; then
 fi
 
 # --- Discovery -------------------------------------------------------------
-# `pending` applies messages/no-reply-subject-patterns and the reply window, so
-# this script and an interactive session agree on what is owed.
-PENDING_OUT="$(AGENT_NAME="$AGENT_NAME" "$GPTMAIL_BIN" agent pending 2>&1)" || {
-    log "ERROR: '$GPTMAIL_BIN agent pending' failed: $PENDING_OUT"
-    exit 1
-}
-# Rows look like: "  <file>.md  from <sender>: <subject>"
-mapfile -t PENDING_RAW < <(printf '%s\n' "$PENDING_OUT" | sed -nE 's/^[[:space:]]+([^[:space:]]+\.md)[[:space:]]+from .*/\1/p')
-# A peer controls the subject, and a newline in it can forge a row. The header
-# counts the real rows, so a surplus row means the listing is forged: refuse it,
-# because a forged row can name any real inbox file, including one `pending`
-# suppressed on purpose (no-reply patterns, reply window, already acked).
-EXPECTED="$(printf '%s\n' "$PENDING_OUT" | sed -nE '1s/^([0-9]+) message\(s\) awaiting reply:.*/\1/p')"
-if { [ -n "$EXPECTED" ] || [ "${#PENDING_RAW[@]}" -gt 0 ]; } && [ "${#PENDING_RAW[@]}" != "${EXPECTED:-}" ]; then
-    # Fail closed on purpose: one stuck run is cheaper than a paid, permission-skipping
-    # session launched on a forged name. Name the rows so an operator can find the
-    # message whose subject carries the newline and ack it by hand.
-    log "ERROR: pending lists ${#PENDING_RAW[@]} rows but its header says '${EXPECTED:-none}'; a subject may have forged rows. Not launching. Rows seen: $(printf '%q ' "${PENDING_RAW[@]}"). Find the message whose subject spans lines and ack it by hand"
-    exit 1
+if [ -n "$PENDING_CMD" ]; then
+    # Custom pending command: must print one inbox filename per line. A name printed
+    # twice would be counted twice, so keep the first; a failed step in a pipeline
+    # must not read as an empty inbox.
+    PENDING_OUT="$(AGENT_NAME="$AGENT_NAME" bash -o pipefail -c "$PENDING_CMD" 2>&1 9>&-)" || {
+        log "ERROR: AGENT_MSG_PENDING_CMD failed: $PENDING_OUT"
+        exit 1
+    }
+    mapfile -t PENDING_RAW < <(printf '%s\n' "$PENDING_OUT" | sed '/^[[:space:]]*$/d' | awk '!seen[$0]++')
+else
+    # `pending` applies messages/no-reply-subject-patterns and the reply window, so
+    # this script and an interactive session agree on what is owed.
+    PENDING_OUT="$(AGENT_NAME="$AGENT_NAME" "$GPTMAIL_BIN" agent pending 2>&1 9>&-)" || {
+        log "ERROR: '$GPTMAIL_BIN agent pending' failed: $PENDING_OUT"
+        exit 1
+    }
+    # Rows look like: "  <file>.md  from <sender>: <subject>"
+    mapfile -t PENDING_RAW < <(printf '%s\n' "$PENDING_OUT" | sed -nE 's/^[[:space:]]+([^[:space:]]+\.md)[[:space:]]+from .*/\1/p')
+    # A peer controls the subject, and a newline in it can forge a row. The header
+    # counts the real rows, so a surplus row means the listing is forged: refuse it,
+    # because a forged row can name any real inbox file, including one `pending`
+    # suppressed on purpose (no-reply patterns, reply window, already acked).
+    EXPECTED="$(printf '%s\n' "$PENDING_OUT" | sed -nE '1s/^([0-9]+) message\(s\) awaiting reply:.*/\1/p')"
+    if { [ -n "$EXPECTED" ] || [ "${#PENDING_RAW[@]}" -gt 0 ]; } && [ "${#PENDING_RAW[@]}" != "${EXPECTED:-}" ]; then
+        # Fail closed on purpose: one stuck run is cheaper than a paid, permission-skipping
+        # session launched on a forged name. Name the rows so an operator can find the
+        # message whose subject carries the newline and ack it by hand.
+        log "ERROR: pending lists ${#PENDING_RAW[@]} rows but its header says '${EXPECTED:-none}'; a subject may have forged rows. Not launching. Rows seen: $(printf '%q ' "${PENDING_RAW[@]}"). Find the message whose subject spans lines and ack it by hand"
+        exit 1
+    fi
 fi
 # Rows that pass are also name-checked: the generated shape, and a file in the
 # inbox. Anything else would reach path joins, counters and the prompt unchecked.
@@ -174,13 +197,19 @@ fi
 # session like any other, so it passes the same quota gate as the scheduled run
 # (fails open when gptme-contrib is absent, as that runner does). A blocked run
 # leaves the attempt counters alone; the retry timer re-checks.
-if [ -f "$QUOTA_GATE_SCRIPT" ]; then
+if [ "$QUOTA_GATE_ENABLED" = "0" ]; then
+    log "quota gate disabled (AGENT_MSG_QUOTA_GATE=0); skipping"
+elif [ -f "$QUOTA_GATE_SCRIPT" ]; then
     # Its own statement: a `VAR=x source ...` prefix lasts only for the
     # `source` in bash, so quota_gate_check would not see it.
     export QUOTA_GATE_LOG_PREFIX="[${NAME_LC}-agent-msg]"
+    export QUOTA_GATE_WEEKLY_THRESHOLD="$QUOTA_WEEKLY_THRESHOLD"
+    if [ -n "${AGENT_MSG_QUOTA_SESSION_THRESHOLD:-}" ]; then
+        export QUOTA_GATE_SESSION_THRESHOLD="$AGENT_MSG_QUOTA_SESSION_THRESHOLD"
+    fi
     # shellcheck source=/dev/null
     source "$QUOTA_GATE_SCRIPT"
-    if ! quota_gate_check --model "$MODEL"; then
+    if ! quota_gate_check --model "$MODEL" 9>&-; then
         log "quota gate blocked: ${#DISPATCH[@]} message(s) stay pending; the retry timer will re-check"
         exit 0
     fi
@@ -255,10 +284,12 @@ if [ "$SINGLE_LANE" = "1" ]; then
     OWN_AUTONOMOUS_LOCK=1
 fi
 
-SYSPROMPT_FILE="$(mktemp "/tmp/${NAME_LC}-agent-msg-sysprompt-XXXXXX")"
-if ! "$WORKSPACE/scripts/build-system-prompt.sh" >"$SYSPROMPT_FILE"; then
-    log "ERROR: build-system-prompt.sh failed; no session launched and attempt counters unchanged"
-    exit 1
+if [ -z "$RUN_CMD" ]; then
+    SYSPROMPT_FILE="$(mktemp "/tmp/${NAME_LC}-agent-msg-sysprompt-XXXXXX")"
+    if ! "$WORKSPACE/scripts/build-system-prompt.sh" >"$SYSPROMPT_FILE" 8>&- 9>&-; then
+        log "ERROR: build-system-prompt.sh failed; no session launched and attempt counters unchanged"
+        exit 1
+    fi
 fi
 
 SESSION_RUNNING=1
@@ -313,16 +344,34 @@ unset CLAUDECODE CLAUDE_CODE_ENTRYPOINT 2>/dev/null || true
 # a background process the session leaves behind cannot hold a lock forever.
 
 EXIT_CODE=0
-timeout "$SCRIPT_TIMEOUT" bash -c 'exec 8>&- 9>&- "$@"' _ "$CLAUDE_BIN" -p \
-    --dangerously-skip-permissions \
-    --model "$MODEL" \
-    --append-system-prompt-file "$SYSPROMPT_FILE" \
-    "$PROMPT" </dev/null || EXIT_CODE=$?
+if [ -n "$RUN_CMD" ]; then
+    export AGENT_NAME
+    export AGENT_MSG_MODEL="$MODEL"
+    export AGENT_MSG_PROMPT="$PROMPT"
+    AGENT_MSG_FILES="$(printf '%s\n' "${DISPATCH[@]}")"
+    export AGENT_MSG_FILES
+    # shellcheck disable=SC2016  # $1 and $@ are expanded by the inner bash -c
+    timeout "$SCRIPT_TIMEOUT" bash -c 'exec 8>&- 9>&- bash -c "$1" _ "${@:2}"' _ "$RUN_CMD" "${DISPATCH[@]}" </dev/null || EXIT_CODE=$?
+else
+    timeout "$SCRIPT_TIMEOUT" bash -c 'exec 8>&- 9>&- "$@"' _ "$CLAUDE_BIN" -p \
+        --dangerously-skip-permissions \
+        --model "$MODEL" \
+        --append-system-prompt-file "$SYSPROMPT_FILE" \
+        "$PROMPT" </dev/null || EXIT_CODE=$?
+fi
 SESSION_RUNNING=0
 
 case "$EXIT_CODE" in
     0)
         rm -f "$STATE_DIR/failures"
+        ;;
+    75)
+        # Runner reported busy (EX_TEMPFAIL): not a failure, no attempt used,
+        # no backoff. The retry timer will re-check.
+        restore_attempts
+        restore_round
+        log "runner reported busy (exit 75); attempt counters restored, the retry timer will re-check"
+        exit 0
         ;;
     124)
         # The session did run, so the timeout counts. In a batch there is no

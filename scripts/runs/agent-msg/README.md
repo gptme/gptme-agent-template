@@ -34,6 +34,12 @@ systemctl --user enable --now agent-msg-run.path agent-msg-run.timer
 Test without systemd: `./scripts/runs/agent-msg/agent-msg-run.sh`. With nothing pending
 it logs `nothing pending` and exits without starting a model session.
 
+Adding this to an older workspace: the script needs `scripts/build-system-prompt.sh`,
+and that needs `scripts/find-agent-root.sh` next to it. Both are links into
+`gptme-contrib/scripts/context/`. If one is missing, no session ever starts and every
+retry logs `build-system-prompt.sh failed`. Run `./scripts/build-system-prompt.sh | head`
+once to check; it should print your identity files.
+
 ## Behaviour
 
 - **Debounce.** The path unit fires on the first write; `ExecStartPre=sleep 3` lets a
@@ -61,11 +67,25 @@ it logs `nothing pending` and exits without starting a model session.
   take turns in sessions of their own until the inbox is empty. A slow or broken
   message then holds up nobody else. New messages join in the next round of turns.
 - **Budget.** The inbox forces discovery, not the budget. Before launching, the script
-  runs the same `gptme-contrib/scripts/quota-gate.sh` check as the scheduled runner,
-  for the session's model. A blocked check leaves the messages pending and the attempt
-  counters untouched; the retry timer re-checks. With nothing pending, the gate is not
-  consulted at all. Like the scheduled runner, it fails open when the gate script is
-  missing (`AGENT_MSG_QUOTA_GATE_SCRIPT` overrides the path).
+  runs `gptme-contrib/scripts/quota-gate.sh` for the session's model, with its own
+  weekly ceiling (`AGENT_MSG_QUOTA_WEEKLY_THRESHOLD`, default `1.00`, so operator mail
+  does not sit behind the 0.90 autonomous weekly threshold; only blocks at 100%
+  exhausted). If the service already sets the gate's own `QUOTA_GATE_WEEKLY_THRESHOLD`,
+  that value is kept. Set `AGENT_MSG_QUOTA_SESSION_THRESHOLD` to override the 5-hour threshold,
+  or `AGENT_MSG_QUOTA_GATE=0` to disable quota gating for inbox runs. A blocked check
+  leaves the messages pending and the attempt counters untouched; the retry timer
+  re-checks. With nothing pending, the gate is not consulted at all. Like the scheduled
+  runner, it fails open when the gate script is missing (`AGENT_MSG_QUOTA_GATE_SCRIPT`
+  overrides the path).
+- **Custom pending / run commands.** Agents that filter pending messages differently
+  (e.g. unread-only or minimum priority) can set `AGENT_MSG_PENDING_CMD` to a shell
+  command that prints one inbox filename per line; every line is still validated against
+  the inbox filename pattern and checked on disk. Agents with their own session launcher
+  can set `AGENT_MSG_RUN_CMD` to replace `claude -p` (receives the dispatched filenames
+  as `"$@"`, plus `AGENT_MSG_FILES`, `AGENT_MSG_PROMPT`, `AGENT_MSG_MODEL`, and
+  `AGENT_NAME` in the environment; skips `build-system-prompt.sh`). If the runner exits
+  `75` ("busy"), the script restores attempt counters without recording a failure or
+  backoff and exits `0` so the retry timer re-checks.
 - **Attribution.** The session runs with `AGENT_DISPATCH_CAUSE={"kind": "inbox", ...}`,
   which the post-session hook records, so an inbox session is not counted as a timer one.
 - **Shared no-reply policy.** Feeds that never owe a reply belong in
