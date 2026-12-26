@@ -111,8 +111,9 @@ resolve_rev() {
         # Err on the old side: a base older than the agent at worst marks more
         # conflicts, while a newer one quietly undoes the template's changes in
         # between. So a day or a month means the revision before it began.
-        local until="$rev 00:00:00"
-        [[ "$rev" =~ ^[0-9]{4}-[0-9]{2}$ ]] && until="$rev-01 00:00:00"
+        # Days begin first at UTC+14; without a zone git would use this machine's.
+        local until="$rev 00:00:00 +1400"
+        [[ "$rev" =~ ^[0-9]{4}-[0-9]{2}$ ]] && until="$rev-01 00:00:00 +1400"
         # along the history of the target revision, not whatever the clone checked out
         tgit rev-list -1 --first-parent --until="$until" "${NEW_REV:-HEAD}"
     else
@@ -122,7 +123,12 @@ resolve_rev() {
 
 NEW_REV=""
 NEW_REV="$(resolve_rev "$TO")" || true
-FROM="${FROM:-$(origin_get revision)}"
+# A revision the owner gave may be older than the agent; a recorded one is exact.
+FROM_GIVEN=true
+if [ -z "$FROM" ]; then
+    FROM="$(origin_get revision)"
+    if [ -n "$FROM" ]; then FROM_GIVEN=false; fi
+fi
 if [ -z "$FROM" ]; then
     # Agents made before .template-origin existed: ask from which month.
     FIRST="$(git log --max-parents=0 --format=%cs HEAD | tail -1)"  # not head: SIGPIPE under pipefail
@@ -151,6 +157,13 @@ if [ "$OLD_REV" = "$NEW_REV" ]; then
     exit 0
 fi
 echo "Updating '$NAME' from template ${OLD_REV:0:7} to ${NEW_REV:0:7} (options: ${OPTIONS[*]:-none})"
+
+# A linked worktree or a plain clone has no gptme-contrib checked out. Without it
+# the pin could not follow below, and later updates would not mention it again.
+if ! $DRY_RUN && [ ! -e gptme-contrib/.git ] && [ -n "$(git ls-files -- gptme-contrib)" ]; then
+    git submodule update --init --quiet gptme-contrib \
+        || echo "Warning: could not check out gptme-contrib." >&2
+fi
 
 # The renders clone this agent's gptme-contrib, so it has to hold both pins
 # already: fork.sh ignores a failed checkout, and a render that kept the old
@@ -309,7 +322,11 @@ while IFS= read -r f; do
         if [ ! -e "$a" ] && [ ! -L "$a" ]; then
             # An early --from also lists files the agent got at its fork. One
             # deleted by a commit other than an update was deleted by its owner.
-            deleted_by="$(git log -1 --diff-filter=D --format=%s HEAD -- ":(top,literal)$f" 2>/dev/null || true)"
+            # With an exact base the file is new, whatever once had its name.
+            deleted_by=""
+            if $FROM_GIVEN; then
+                deleted_by="$(git log -1 --diff-filter=D --format=%s HEAD -- ":(top,literal)$f" 2>/dev/null || true)"
+            fi
             if [ -n "$deleted_by" ] && [[ "$deleted_by" != "chore: update from template "* ]]; then
                 SKIPPED+=("$f (you deleted it; the template has it)")
             else take "$f"; ADDED+=("$f")
@@ -344,7 +361,9 @@ if [ -n "$NEW_PIN" ] && [ "$OLD_PIN" != "$NEW_PIN" ] && [ "$MY_PIN" != "$NEW_PIN
         CONTRIB_NOTE="gptme-contrib: ${OLD_PIN:0:7} -> ${NEW_PIN:0:7}"
         TOUCHED+=(gptme-contrib)
     else
-        CONTRIB_NOTE="gptme-contrib: the template now pins ${NEW_PIN:0:7}, you have ${MY_PIN:0:7}; not changed"
+        # Listed, so the commit message keeps it: the next run starts from the
+        # new revision and has nothing to say about this pin.
+        SKIPPED+=("gptme-contrib (the template now pins ${NEW_PIN:0:7}, you have ${MY_PIN:0:7}; not changed)")
     fi
 fi
 

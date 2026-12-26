@@ -307,7 +307,8 @@ def test_two_overlaps_in_one_file_are_both_marked(tmp_path: Path) -> None:
     assert (agent / RUNNER).read_text().count("<<<<<<< yours\n") == 2
 
 
-def test_contrib_pin_is_part_of_the_commit(tmp_path: Path) -> None:
+@pytest.mark.parametrize("linked", [False, True], ids=["checkout", "linked-worktree"])
+def test_contrib_pin_is_part_of_the_commit(tmp_path: Path, linked: bool) -> None:
     env, tpl, agent = _setup(tmp_path)
     stub = tmp_path / "contrib-stub"
     pin = _git("rev-parse", "HEAD", cwd=stub, env=env).strip()
@@ -329,6 +330,10 @@ def test_contrib_pin_is_part_of_the_commit(tmp_path: Path) -> None:
     old = _git("rev-parse", "HEAD~3", cwd=tpl, env=env).strip()
     _replace(origin, old, base)
     _git("commit", "-qam", "made from the pinned revision", cwd=agent, env=env)
+    if linked:  # git leaves the submodule empty there
+        _git("worktree", "add", "-q", "-b", "update", "../wt", cwd=agent, env=env)
+        agent = agent.parent / "wt"
+        assert not (agent / "gptme-contrib/.git").exists()
 
     dry = subprocess.run(
         [
@@ -821,3 +826,35 @@ def test_a_file_an_update_removed_comes_back_when_the_template_restores_it(
     result = _update(agent, tpl, env)
     assert result.returncode == 0, result.stdout + result.stderr
     assert (agent / "scripts/new-helper.sh").read_text() == "#!/bin/sh\necho back\n"
+
+
+def test_a_new_file_arrives_although_the_owner_once_deleted_that_name(
+    tmp_path: Path,
+) -> None:
+    env, tpl, agent = _setup(tmp_path)
+    (agent / "scripts/new-helper.sh").write_text("mine\n")
+    _git("add", "scripts/new-helper.sh", cwd=agent, env=env)
+    _git("commit", "-qm", "my helper", cwd=agent, env=env)
+    _git("rm", "-q", "scripts/new-helper.sh", cwd=agent, env=env)
+    _git("commit", "-qm", "no longer needed", cwd=agent, env=env)
+
+    result = _update(agent, tpl, env)
+    out = result.stdout + result.stderr
+    assert result.returncode == 0, out
+    assert (agent / "scripts/new-helper.sh").read_text() == "#!/bin/sh\necho Rover\n"
+
+
+def test_a_day_means_before_it_began_anywhere(tmp_path: Path) -> None:
+    env, tpl, agent = _setup(tmp_path)
+    base = _git("rev-parse", "HEAD~1", cwd=tpl, env=env).strip()
+    # The repair, on 1 March in Auckland and still 28 February in UTC
+    day = "2030-03-01T08:00:00 +1300"
+    _git(
+        *("commit", "-q", "--amend", "--no-edit", "--date", day),
+        cwd=tpl,
+        env={**env, "GIT_COMMITTER_DATE": day},
+    )
+    result = _update_from(agent, tpl, {**env, "TZ": "UTC"}, "2030-03-01")
+    out = result.stdout + result.stderr
+    assert result.returncode == 0, out
+    assert f"from template {base[:7]} to " in out
