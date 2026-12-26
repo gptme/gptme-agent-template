@@ -153,7 +153,11 @@ gptme-agent install
 
 If `claude` or `node` lives outside `~/.local/bin` and `/usr/bin` (nvm, for
 example), add its directory to the same file before you install:
-`Environment="PATH=/path/to/node/bin:/usr/local/bin:/usr/bin:/bin"`.
+`Environment="PATH=/path/to/node/bin:%h/.local/bin:/usr/local/bin:/usr/bin:/bin"`.
+Replace `/path/to/node/bin` with the directory containing `node`. This replaces
+PATH rather than extending it: keep `%h/.local/bin` for user-installed tools and
+include any other directories your runner needs. systemd expands `%h` to your home
+directory; it does not expand `~` or `$PATH` in `Environment=`.
 
 Then start one run now and look at it:
 
@@ -320,7 +324,10 @@ fi
 - Ensure node/npm is installed (Claude Code is a Node binary)
 - The systemd service needs the node PATH explicitly set
 - Find your path: `dirname $(which node)`
-- Update `Environment="PATH=..."` in the service file
+- Add `Environment="PATH=/path/to/node/bin:%h/.local/bin:/usr/local/bin:/usr/bin:/bin"` to the
+  `claude-code.conf` file from [Schedule with systemd](#4-schedule-with-systemd-linux),
+  then run `systemctl --user daemon-reload`. Don't edit the service file itself:
+  `gptme-agent install` rewrites it
 
 ### Profile Sourcing Fails (CC backend)
 - Version managers (nvm, pyenv) may return non-zero in non-interactive shells
