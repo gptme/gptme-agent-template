@@ -8,6 +8,7 @@ in a temporary workspace.
 
 from __future__ import annotations
 
+import contextlib
 import hashlib
 import json
 import os
@@ -910,4 +911,6 @@ def test_background_process_of_a_step_does_not_keep_the_lock(
         lock = str(_lockfile(tmp_path))
         assert subprocess.run(["flock", "-n", lock, "true"]).returncode == 0
     finally:
-        os.kill(int(pid_file.read_text()), signal.SIGKILL)
+        # Must not hide the real failure when the step never got this far.
+        with contextlib.suppress(FileNotFoundError, ProcessLookupError):
+            os.kill(int(pid_file.read_text()), signal.SIGKILL)

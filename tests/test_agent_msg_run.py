@@ -5,6 +5,7 @@ gptmail, claude and build-system-prompt.sh are stubs, so no model session starts
 
 from __future__ import annotations
 
+import contextlib
 import json
 import os
 import shutil
@@ -804,4 +805,6 @@ def test_background_process_of_a_helper_does_not_keep_the_locks(
         assert _lock_is_free(tmp_path / "slot.lock")
         assert _lock_is_free(w["autonomous_lock"])
     finally:
-        os.kill(int(pid_file.read_text()), signal.SIGKILL)
+        # Must not hide the real failure when the step never got this far.
+        with contextlib.suppress(FileNotFoundError, ProcessLookupError):
+            os.kill(int(pid_file.read_text()), signal.SIGKILL)
