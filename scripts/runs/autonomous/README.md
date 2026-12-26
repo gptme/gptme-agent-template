@@ -121,6 +121,33 @@ FORCE_SESSION=1 ./scripts/runs/autonomous/autonomous-run.sh
 FORCE_SESSION=1 ./scripts/runs/autonomous/autonomous-run-cc.sh
 ```
 
+### Session identity and lineage
+
+Both runners link commits and session records by default:
+
+- Mint a session UUID, pass it to the harness (`--name` for gptme, `--session-id`
+  for Claude Code), and export it as `GIT_COMMITTER_SESSION_ID` so the
+  `prepare-commit-msg` hook adds a matching `Git-Session-Id` trailer to commits.
+- Export `AGENT_DISPATCH_CAUSE` (and pass through `AGENT_PARENT_SESSION_ID` when
+  launched by another session) so `post_session` records `dispatch_cause.kind`
+  and `start_time`.
+
+The Claude Code runner also reserves a unique journal path (unless one is already
+supplied), exports it as `AGENT_JOURNAL_PATH`, and includes it in the prompt so
+`post_session` can record `journal_path`. The gptme runner asks the agent to choose
+a journal filename; it does not reserve or export a journal path itself.
+
+To opt out and leave commits and session records unlinked, set
+`AGENT_SESSION_IDENTITY=0`:
+
+```bash
+AGENT_SESSION_IDENTITY=0 ./scripts/runs/autonomous/autonomous-run-cc.sh
+```
+
+Opting out also clears any inherited `GIT_COMMITTER_SESSION_ID` from the
+launching environment so commits are never attributed to a parent session. The
+Claude Code runner still reserves a journal path when identity linking is disabled.
+
 ### 4. Schedule with systemd (Linux)
 
 This step requires a host with an init system (systemd, or launchd on macOS).
