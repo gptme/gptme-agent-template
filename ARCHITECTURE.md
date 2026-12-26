@@ -105,18 +105,25 @@ The rule of thumb: if the content is generic and useful across agents, it should
 
 ### Staying current with the template
 
-Agents forked from this template will drift over time as the template evolves. To check what's changed:
+The template keeps being repaired. To bring its repairs into this agent, run from a clean checkout:
 
 ```sh
-# Add template as a remote (one-time)
-git remote add template https://github.com/gptme/gptme-agent-template.git
-
-# Fetch and diff against current template
-git fetch template master
-git diff HEAD...template/master -- ARCHITECTURE.md scripts/ .pre-commit-config.yaml
+scripts/update-from-template.sh            # add --dry-run to only see what would change
 ```
 
-For contrib, agents using symlinks get updates automatically when the submodule is bumped. Check for broken or missing symlinks with: `find . -xtype l` (finds broken symlinks).
+A plain `git merge` of the template does not work: the agent's history starts on its own, and fork.sh renamed and trimmed what it copied. The script runs fork.sh twice instead, at the revision this agent was made from and at the new one, with this agent's name and options, and merges file by file:
+
+- a file you never changed is replaced by the new version;
+- a file you changed is merged; where your change and the template's overlap, the file gets conflict markers;
+- files the template added are added, and files it removed are removed only if you never changed them;
+- gptme-contrib follows the template's pin if you still had the old one;
+- the entries of the template's `CHANGELOG.md` since your revision are printed, for what needs a hand (units, env vars, `~/.profile`).
+
+Without conflicts the result is one commit; `git revert HEAD && git submodule update` brings the old state back. Files it leaves alone (a link or binary both sides changed, one you deleted that the template changed) are not offered again by later updates; they are listed at the end of its output and in that commit's message. With conflicts, nothing is committed: resolve them and commit, or drop it all with the `git restore` command it prints. Afterwards, run `gptme-agent doctor`.
+
+The revision, name and fork options live in `.template-origin`. An agent made before that file existed is asked the day or month it was made (or pass `--from 2026-11-20`); when unsure, give an earlier one: it can only mean more conflicts, while a later one quietly undoes repairs.
+
+Agents using symlinks into gptme-contrib also get updates when the submodule is bumped. Check for broken or missing symlinks with: `find . -xtype l` (finds broken symlinks).
 
 ### Where does new content go?
 

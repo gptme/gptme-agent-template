@@ -23,8 +23,8 @@ fork may have diverged, and the instruction is the intent, not a patch.
 ## Entry format
 
 Newest first, below [Entries](#entries). The heading date is UTC. After pulling
-template changes, review new and edited entries manually; they are not printed
-automatically. Everything from `Do` to the next heading is the instruction, so
+template changes, review new and edited entries;
+`scripts/update-from-template.sh` prints them. Everything from `Do` to the next heading is the instruction, so
 do not add notes or footers between entries or after the last one.
 
 ````markdown
@@ -42,6 +42,12 @@ do not add notes or footers between entries or after the last one.
 - **Action:** optional
 - **Source:** the fix for #202
 - **Do:** Forks got only `shell-heredoc.md` of the lessons in `lessons/tools/`. Copy the ones you are missing from the template and keep your own versions of any you changed. They cover shell, `curl` and `gh` traps, truncated output, and tools missing in a worktree.
+
+## 2026-12-25 - Template repairs arrive with one command
+
+- **Action:** recommended
+- **Source:** this PR
+- **Do:** Copy `scripts/update-from-template.sh` from the template, commit it (the script refuses a checkout with open changes), and run it: `scripts/update-from-template.sh --from <the day your agent was made>` (its first commit). From then on it is one command, `scripts/update-from-template.sh`; it reads the revision from `.template-origin`, takes over what you never changed, merges the rest and prints the entries below that still need a hand.
 
 ## 2026-12-24 - Lessons with session categories match without a category
 
