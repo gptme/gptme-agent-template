@@ -316,7 +316,10 @@ fi
 - Ensure node/npm is installed (Claude Code is a Node binary)
 - The systemd service needs the node PATH explicitly set
 - Find your path: `dirname $(which node)`
-- Update `Environment="PATH=..."` in the service file
+- Add `Environment="PATH=/path/to/node/bin:/usr/local/bin:/usr/bin:/bin"` to the
+  `claude-code.conf` file from [Schedule with systemd](#4-schedule-with-systemd-linux),
+  then run `systemctl --user daemon-reload`. Don't edit the service file itself:
+  `gptme-agent install` rewrites it
 
 ### Profile Sourcing Fails (CC backend)
 - Version managers (nvm, pyenv) may return non-zero in non-interactive shells
