@@ -24,6 +24,15 @@ REPO_NAME="your-agent-workspace"  # Replace with your workspace repo name
 SCRIPT_TIMEOUT=3000  # 50 minutes in seconds (allows hourly scheduling with buffer)
 # ========================================
 
+# `gptme-agent run` leaves this file: somebody asked for this run, so it is not a
+# quiet scheduled one. Take it first thing (gptme waits only seconds for that) and
+# only once, or every later run would skip the gates too.
+if [ -e "$WORKSPACE/state/run-requested" ]; then
+    rm -f "$WORKSPACE/state/run-requested"
+    echo "Run requested with gptme-agent run"
+    FORCE_SESSION=1
+fi
+
 # A systemd service does not read ~/.profile, so its PATH lacks the directory
 # where pipx and uv put gptme.
 export PATH="$PATH:$HOME/.local/bin"
@@ -105,8 +114,8 @@ fi
 # degrades gracefully when absent: a fresh fork with no contrib checkout still
 # runs. Quota gate is intentionally not wired here — it is a Claude-subscription
 # check, and this gptme runner is the failover when that subscription is exhausted.
-# Bypass: FORCE_SESSION=1, or a TTY stdin (direct manual run). Scheduled
-# systemd/cron invocations have no TTY and still go through the gate.
+# Bypass: FORCE_SESSION=1, `gptme-agent run`, or a TTY stdin (direct manual run).
+# Scheduled systemd/cron invocations have no TTY and still go through the gate.
 CONTRIB_DIR="$WORKSPACE/gptme-contrib/scripts"
 
 # The session gate notes a run as done before the session starts. If anything
@@ -167,9 +176,20 @@ git_op_in_progress() {
     done
     return 1
 }
+# What `git pull` needs. A workspace fresh from `gptme-agent create` has no remote.
+has_upstream() {
+    git config --get "branch.$(git symbolic-ref --short -q HEAD).merge" >/dev/null
+}
 if git_op_in_progress; then
     log "ERROR: a merge, rebase, cherry-pick or revert is already in progress, resolve it before the next run"
     exit 1
+elif ! has_upstream; then
+    if [ -n "$(git remote)" ]; then
+        # A remote without an upstream is a setup mistake (a push without -u): say so.
+        log "WARNING: this branch has no upstream, so nothing is pulled. Set it: git branch -u $(git remote | head -n 1)/$(git symbolic-ref --short -q HEAD)"
+    else
+        log "This branch has no upstream, nothing to pull"
+    fi
 elif ! git pull; then
     log "WARNING: Git pull failed, continuing with current state"
     # A conflicting pull (merge or pull.rebase) would leave unmerged files that
@@ -377,7 +397,9 @@ print(json.dumps({
 
 # Run gptme with the autonomous prompt (with timeout)
 log "Starting gptme session..."
-timeout "$SCRIPT_TIMEOUT" gptme --non-interactive "${GPTME_NAME_ARGS[@]}" "$PROMPT_FILE" 2>&1 || EXIT_CODE=$?
+# The @ makes gptme put the file's text into the message. Without it, gptme 0.36
+# and later send only the file's name.
+timeout "$SCRIPT_TIMEOUT" gptme --non-interactive "${GPTME_NAME_ARGS[@]}" "@$PROMPT_FILE" 2>&1 || EXIT_CODE=$?
 EXIT_CODE=${EXIT_CODE:-0}
 record_session
 

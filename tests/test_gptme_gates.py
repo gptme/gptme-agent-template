@@ -345,6 +345,46 @@ def test_terminated_runner_stops_gptme(tmp_path: Path, ignores_term: bool) -> No
                 pass
 
 
+def test_no_pull_without_an_upstream(tmp_path: Path) -> None:
+    """A workspace fresh from `gptme-agent create` has no remote."""
+    marker = _setup_workspace(tmp_path)
+    (tmp_path / "bin" / "git").unlink()  # this test needs real git
+    subprocess.run(["git", "init", "-q", str(tmp_path)], check=True)
+
+    result = _run(tmp_path, {"FORCE_SESSION": "1"})
+
+    assert result.returncode == 0, result.stdout + result.stderr
+    assert "no upstream, nothing to pull" in result.stdout
+    assert "tracking information" not in result.stdout + result.stderr
+    assert "Git pull failed" not in result.stdout
+    assert marker.exists()
+
+
+def test_remote_without_an_upstream_warns(tmp_path: Path) -> None:
+    """`git push origin master` without -u leaves a remote but no upstream."""
+    _setup_workspace(tmp_path)
+    (tmp_path / "bin" / "git").unlink()  # this test needs real git
+    subprocess.run(["git", "init", "-q", "-b", "master", str(tmp_path)], check=True)
+    subprocess.run(
+        [
+            "git",
+            "-C",
+            str(tmp_path),
+            "remote",
+            "add",
+            "origin",
+            str(tmp_path / "nowhere.git"),
+        ],
+        check=True,
+    )
+
+    result = _run(tmp_path, {"FORCE_SESSION": "1"})
+
+    assert result.returncode == 0, result.stdout + result.stderr
+    assert "WARNING: this branch has no upstream" in result.stdout
+    assert "git branch -u origin/master" in result.stdout
+
+
 def test_pull_conflict_does_not_leave_unmerged_files(tmp_path: Path) -> None:
     """With pull configured to merge, a conflicting `git pull` must not leave
     unmerged files behind for every later pull and commit to trip on."""
@@ -526,10 +566,29 @@ def test_prompt_names_one_journal_layout(tmp_path: Path) -> None:
     _setup_workspace(tmp_path)
     prompt_copy = tmp_path / "prompt.txt"
     (tmp_path / "bin" / "gptme").write_text(
-        f"#!/bin/bash\ncp \"${{@: -1}}\" '{prompt_copy}'\n"
+        # gptme sends a file's text only for @path, a bare path as it stands
+        f'#!/bin/bash\nlast="${{@: -1}}"\n'
+        f"[[ $last == @* ]] && cp \"${{last#@}}\" '{prompt_copy}'\n"
     )
-    assert _run(tmp_path).returncode == 0
+    result = _run(tmp_path)
+    assert result.returncode == 0, "gptme was not given the prompt's text"
     prompt = prompt_copy.read_text()
     assert "git-safe-commit journal/<today>/*.md" in prompt
     assert f"{tmp_path}/journal/YYYY-MM-DD/topic.md" in prompt
     assert not re.search(r"journal/(YYYY-MM-DD|\d{4}-\d\d-\d\d)-", prompt)
+
+
+def test_requested_run_skips_the_gate_once(tmp_path: Path) -> None:
+    """`gptme-agent run` leaves state/run-requested: that run starts although
+    nothing is new, and the scheduled one after it is held back again."""
+    marker = _setup_workspace(tmp_path)
+    _write_session_gate(tmp_path, 0)
+    request = tmp_path / "state" / "run-requested"
+    request.parent.mkdir()
+    request.touch()
+    assert _run(tmp_path).returncode == 0
+    assert marker.exists(), "the requested run did not start"
+    assert not request.exists()
+    marker.unlink()
+    assert _run(tmp_path).returncode == 0
+    assert not marker.exists(), "a later scheduled run skipped the gate too"

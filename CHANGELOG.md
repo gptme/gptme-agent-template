@@ -43,11 +43,17 @@ do not add notes or footers between entries or after the last one.
 - **Source:** this PR
 - **Do:** Copy `scripts/update-from-template.sh` from the template, commit it (the script refuses a checkout with open changes), and run it: `scripts/update-from-template.sh --from <the day your agent was made>` (its first commit). From then on it is one command, `scripts/update-from-template.sh`; it reads the revision from `.template-origin`, takes over what you never changed, merges the rest and prints the entries below that still need a hand.
 
+## 2026-12-24 - Lessons with session categories match without a category
+
+- **Action:** recommended
+- **Source:** gptme/gptme-contrib#3824 and this PR
+- **Do:** Add `"env": {"MATCH_LESSONS_UNKNOWN_CATEGORY": "include"}` to `.claude/settings.json`, and update `gptme-contrib` to a commit that includes gptme/gptme-contrib#3824. Without it, lessons that declare `match.session_categories` (39 of the 99 in `gptme-contrib/lessons`) never fire under Claude Code unless your runner sets a category. Skip this if your runner already sets one.
+
 ## 2026-12-24 - Git hooks: link all of gptme-contrib's hooks
 
 - **Action:** recommended
 - **Source:** #185
-- **Do:** Forks linked only 5 of the hooks, so `prepare-commit-msg` never added `Git-Session-Id` to commits. Add the missing links from the workspace root (hooks you already have are left alone): `for h in gptme-contrib/dotfiles/.config/git/hooks/*; do d="dotfiles/.config/git/hooks/${h##*/}"; [ -e "$d" ] || ln -s "../../../../$h" "$d"; done; ln -s ../gptme-contrib/dotfiles/chain-global-hooks.sh dotfiles/`. If you never ran `dotfiles/install.sh`, run it now.
+- **Do:** Forks linked only 5 of the hooks, so `prepare-commit-msg` never added `Git-Session-Id` to commits. Add the missing links from the workspace root with the `gptme-contrib` submodule checked out (hooks you already have are left alone): `for h in gptme-contrib/dotfiles/.config/git/hooks/*; do d="dotfiles/.config/git/hooks/${h##*/}"; [ ! -e "$h" ] || [ -e "$d" ] || [ -L "$d" ] || ln -s "../../../../$h" "$d"; done; [ ! -e gptme-contrib/dotfiles/chain-global-hooks.sh ] || [ -e dotfiles/chain-global-hooks.sh ] || [ -L dotfiles/chain-global-hooks.sh ] || ln -s ../gptme-contrib/dotfiles/chain-global-hooks.sh dotfiles/`. If you never ran `dotfiles/install.sh`, run it now.
 
 ## 2026-12-24 - Runner: a stopped run no longer starts a session
 

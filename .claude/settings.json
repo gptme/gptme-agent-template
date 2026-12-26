@@ -1,4 +1,7 @@
 {
+  "env": {
+    "MATCH_LESSONS_UNKNOWN_CATEGORY": "include"
+  },
   "hooks": {
     "UserPromptSubmit": [
       {

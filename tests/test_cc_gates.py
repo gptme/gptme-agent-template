@@ -383,6 +383,42 @@ def _diverged_repo(tmp_path: Path, *, local_commit: bool) -> str:
     return _git(tmp_path, "rev-parse", "HEAD", cwd=other).strip()
 
 
+def test_no_pull_without_an_upstream(tmp_path: Path) -> None:
+    """A workspace fresh from `gptme-agent create` has no remote."""
+    _diverged_repo(tmp_path, local_commit=True)
+    _git(tmp_path, "remote", "remove", "origin")
+
+    result = _run_result(tmp_path, {"FORCE_SESSION": "1"})
+
+    assert result.returncode == 0, result.stdout + result.stderr
+    assert "no upstream, nothing to pull" in result.stdout
+    assert "tracking information" not in result.stdout + result.stderr
+    assert "WARN: git pull failed" not in result.stdout
+
+
+def test_remote_without_an_upstream_warns(tmp_path: Path) -> None:
+    """`git push origin master` without -u leaves a remote but no upstream."""
+    _diverged_repo(tmp_path, local_commit=True)
+    _git(tmp_path, "branch", "--unset-upstream")
+
+    result = _run_result(tmp_path, {"FORCE_SESSION": "1"})
+
+    assert result.returncode == 0, result.stdout + result.stderr
+    assert "WARN: this branch has no upstream" in result.stdout
+    assert "git branch -u origin/master" in result.stdout
+
+
+def test_upstream_that_was_never_fetched_is_pulled(tmp_path: Path) -> None:
+    upstream = _diverged_repo(tmp_path, local_commit=True)
+    _git(tmp_path, "reset", "-q", "--hard", "HEAD~1")
+    _git(tmp_path, "update-ref", "-d", "refs/remotes/origin/master")
+
+    result = _run_result(tmp_path, {"FORCE_SESSION": "1"})
+
+    assert result.returncode == 0, result.stdout + result.stderr
+    assert _git(tmp_path, "rev-parse", "HEAD").strip() == upstream
+
+
 def test_pull_conflict_does_not_leave_repo_mid_rebase(tmp_path: Path) -> None:
     """A conflicting `git pull --rebase` must not wedge the workspace: every
     later run's pull and the session's commits would fail on unmerged files."""
@@ -817,3 +853,30 @@ def test_stop_during_the_push_keeps_a_finished_session_counted(tmp_path: Path) -
     assert code == -signal.SIGTERM, output
     state = tmp_path / "state" / "session-gate.json"
     assert state.exists() and "today" in state.read_text(), output
+
+
+@pytest.mark.parametrize(
+    ("gate", "says_no"),
+    [
+        ("quota-gate.sh", "quota_gate_check() { return 1; }\n"),
+        ("runs/autonomous/session-gate.py", "import sys; sys.exit(0)\n"),
+    ],
+)
+def test_requested_run_skips_the_gates_once(
+    tmp_path: Path, gate: str, says_no: str
+) -> None:
+    """`gptme-agent run` leaves state/run-requested: that run starts although a
+    gate says no, and the scheduled one after it is held back again."""
+    _setup_workspace(tmp_path)
+    (tmp_path / "gptme-contrib" / "scripts" / gate).write_text(says_no)
+    ran = tmp_path / "claude-ran"
+    (tmp_path / "bin" / "claude").write_text(f"#!/bin/bash\ntouch '{ran}'\n")
+    request = tmp_path / "state" / "run-requested"
+    request.parent.mkdir(exist_ok=True)
+    request.touch()
+    assert _run(tmp_path) == 0
+    assert ran.exists(), "the requested run did not start"
+    assert not request.exists()
+    ran.unlink()
+    assert _run(tmp_path) == 0
+    assert not ran.exists(), "a later scheduled run skipped the gate too"

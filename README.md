@@ -235,6 +235,15 @@ When the matcher import fails, ordinary hook calls stay fail-open. Once the
 contrib submodule includes the diagnostics from
 [gptme/gptme-contrib#2169](https://github.com/gptme/gptme-contrib/issues/2169),
 they record `dependency_missing` instead of `no_match`.
+
+Lessons can declare `match.session_categories`. The hook normally skips those
+lessons when the session has no category, and nothing in the template sets one,
+so the shipped settings set `MATCH_LESSONS_UNKNOWN_CATEGORY=include` under
+`"env"`. Lessons with categories then match in every session, as they do under
+gptme. If your runner exports a category (`CASCADE_CATEGORY` and similar), the
+filter applies as before. The setting needs a `gptme-contrib` pin that includes
+[gptme/gptme-contrib#3824](https://github.com/gptme/gptme-contrib/pull/3824);
+older matchers ignore it.
 <!--/template-->
 
 <!--template-->

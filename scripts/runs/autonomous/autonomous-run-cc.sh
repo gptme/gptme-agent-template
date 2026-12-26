@@ -23,6 +23,15 @@ SCRIPT_TIMEOUT=3000  # 50 minutes
 MODEL="sonnet"       # Default model (sonnet/opus/haiku)
 # ========================================
 
+# `gptme-agent run` leaves this file: somebody asked for this run, so it is not a
+# quiet scheduled one. Take it first thing (gptme waits only seconds for that) and
+# only once, or every later run would skip the gates too.
+if [ -e "$WORKSPACE/state/run-requested" ]; then
+    rm -f "$WORKSPACE/state/run-requested"
+    echo "Run requested with gptme-agent run"
+    FORCE_SESSION=1
+fi
+
 # Parse args
 while [[ $# -gt 0 ]]; do
     case $1 in
@@ -150,7 +159,7 @@ log "=== $AGENT_NAME autonomous run starting (backend: claude-code, model: $MODE
 # Two gates decide whether this scheduled run should proceed. Both live in
 # gptme-contrib and degrade gracefully when absent: a fresh fork with no contrib
 # checkout still runs (Tier 0 — the runner always functions, gates only tighten it).
-# Set FORCE_SESSION=1 to bypass both (manual/debug runs).
+# FORCE_SESSION=1 and `gptme-agent run` bypass both (manual/debug runs).
 CONTRIB_DIR="$WORKSPACE/gptme-contrib/scripts"
 
 # The session gate notes a run as done before the session starts. If anything
@@ -223,9 +232,20 @@ git_op_in_progress() {
     done
     return 1
 }
+# What `git pull` needs. A workspace fresh from `gptme-agent create` has no remote.
+has_upstream() {
+    git config --get "branch.$(git symbolic-ref --short -q HEAD).merge" >/dev/null
+}
 if git_op_in_progress; then
     log "ERROR: a merge, rebase, cherry-pick or revert is already in progress — resolve it before the next run"
     exit 1
+elif ! has_upstream; then
+    if [ -n "$(git remote)" ]; then
+        # A remote without an upstream is a setup mistake (a push without -u): say so.
+        log "WARN: this branch has no upstream, so nothing is pulled. Set it: git branch -u $(git remote | head -n 1)/$(git symbolic-ref --short -q HEAD)"
+    else
+        log "This branch has no upstream, nothing to pull"
+    fi
 else
     log "Pulling latest changes..."
     PULLING=1
