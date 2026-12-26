@@ -139,7 +139,7 @@ stop_run() {
     # with $? = 0, so it takes the status from STOP_STATUS.
     STOP_STATUS=$((128 + $2))
     # An unfinished rebase would make every later run refuse to start.
-    [ "$PULLING" = 0 ] || git rebase --abort 2>/dev/null || true
+    [ "$PULLING" = 0 ] || git rebase --abort 2>/dev/null 8>&- || true
     log "Stopped by SIG$1 before the session started"
     trap - "$1"
     kill -s "$1" $$
@@ -257,7 +257,7 @@ else
         # A conflicting rebase would leave the repo mid-rebase with conflict
         # markers, so every later pull and commit fails. Abort it (this also
         # restores the autostash) and keep the pre-pull state.
-        git rebase --abort 2>/dev/null || true
+        git rebase --abort 2>/dev/null 8>&- || true
     }
     PULLING=0
 fi
@@ -453,7 +453,7 @@ elif [ $EXIT_CODE -ne 0 ]; then
 fi
 
 # Safety net: push any uncommitted work
-git push origin master 2>/dev/null || true
+git push origin master 2>/dev/null 8>&- || true
 
 log "=== $AGENT_NAME autonomous run finished (exit: $EXIT_CODE) ==="
 if [ -n "$SESSION_STOP" ]; then
