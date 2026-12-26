@@ -491,6 +491,27 @@ def test_the_commands_shown_for_a_conflict_leave_other_work_alone(
     assert (after == before) == choice.startswith("To give up")
 
 
+def test_the_command_shown_for_a_refused_commit_leaves_other_work_alone(
+    tmp_path: Path,
+) -> None:
+    env, tpl, agent = _setup(tmp_path)
+    hook = agent / ".git" / "hooks" / "pre-commit"
+    hook.parent.mkdir(exist_ok=True)
+    hook.write_text("#!/bin/sh\nexit 1\n")
+    hook.chmod(0o755)
+    result = _update(agent, tpl, env)
+    assert result.returncode == 1, result.stdout + result.stderr
+    hook.unlink()
+    (agent / "staged-notes.txt").write_text("another session's\n")
+    _git("add", "staged-notes.txt", cwd=agent, env=env)
+
+    command = "git commit" + result.stderr.split("git commit", 1)[1].splitlines()[0]
+    subprocess.run(["bash", "-c", command], cwd=agent, env=env, check=True)
+
+    assert _git("status", "--porcelain", cwd=agent, env=env) == "A  staged-notes.txt\n"
+    assert "# repaired" in (agent / RUNNER).read_text()
+
+
 def test_conflict_commands_quote_linked_worktree_path_with_spaces(
     tmp_path: Path,
 ) -> None:

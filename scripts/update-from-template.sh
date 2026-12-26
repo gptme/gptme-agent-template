@@ -489,15 +489,15 @@ for f in "${OURS[@]}"; do
     done
     if ! { $replaced && [ -d "$f" ]; }; then COMMIT+=("$f"); fi
 done
+# The commands shown below name the update's paths only, like the commit does.
+# Absolute, and paths from the top: they also work from a subdirectory.
+PATHS_FILE="$(git rev-parse --absolute-git-dir)/template-update-paths"
+printf ':(top,literal)%s\n' "${COMMIT[@]}" > "$PATHS_FILE"
+FINISH="git commit -F $MSG_FILE_Q --pathspec-from-file=$(printf '%q' "$PATHS_FILE")"
 if [ ${#CONFLICTS[@]} -gt 0 ]; then
     git reset --quiet -- ${CONFLICTS[@]+"${CONFLICTS[@]}"}
     echo
-    # Both commands name the update's paths only, like the commit below.
-    # Absolute, and paths from the top: they also work from a subdirectory.
-    PATHS_FILE="$(git rev-parse --absolute-git-dir)/template-update-paths"
-    printf ':(top,literal)%s\n' "${COMMIT[@]}" > "$PATHS_FILE"
-    PATHS_FILE_Q="$(printf '%q' "$PATHS_FILE")"
-    GIVE_UP="git restore --source=HEAD --staged --worktree --pathspec-from-file=$PATHS_FILE_Q"
+    GIVE_UP="git restore --source=HEAD --staged --worktree --pathspec-from-file=$(printf '%q' "$PATHS_FILE")"
     # Where a directory took a file's place, the file comes back once the paths
     # above emptied it. Restoring it over other files would delete them.
     for r in ${REPLACED[@]+"${REPLACED[@]}"}; do
@@ -506,7 +506,7 @@ if [ ${#CONFLICTS[@]} -gt 0 ]; then
         kept="Not restored, it holds other files: $r. Move them away, then: $back"
         GIVE_UP+=" && { test ! -e $(printf '%q' "$AGENT_DIR/$r") || { echo $(printf '%q' "$kept") >&2; false; }; } && $back"
     done
-    echo "Resolve the conflicts, then: git commit -F $MSG_FILE_Q --pathspec-from-file=$PATHS_FILE_Q"
+    echo "Resolve the conflicts, then: $FINISH"
     echo "To give up instead: $GIVE_UP && git submodule update"
     exit 2
 fi
@@ -515,6 +515,6 @@ if git diff --cached --quiet -- "${OURS[@]}"; then
     exit 0
 fi
 # Only these paths: the index may hold what another session staged meanwhile.
-git commit --quiet -F "$MSG_FILE" -- "${COMMIT[@]}" || { echo "The commit was refused (a hook?); the update is staged: fix it, then git commit -F $MSG_FILE_Q" >&2; exit 1; }
+git commit --quiet -F "$MSG_FILE" -- "${COMMIT[@]}" || { echo "The commit was refused (a hook?); the update is staged: fix it, then: $FINISH" >&2; exit 1; }
 echo
 echo "Committed $(git rev-parse --short HEAD) \"$MSG\". To undo it: git revert HEAD && git submodule update"
