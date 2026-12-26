@@ -37,6 +37,12 @@ do not add notes or footers between entries or after the last one.
 
 ## Entries
 
+## 2026-12-24 - Lessons with session categories match without a category
+
+- **Action:** recommended
+- **Source:** gptme/gptme-contrib#3824 and this PR
+- **Do:** Add `"env": {"MATCH_LESSONS_UNKNOWN_CATEGORY": "include"}` to `.claude/settings.json`, and update `gptme-contrib` to a commit that includes gptme/gptme-contrib#3824. Without it, lessons that declare `match.session_categories` (39 of the 99 in `gptme-contrib/lessons`) never fire under Claude Code unless your runner sets a category. Skip this if your runner already sets one.
+
 ## 2026-12-24 - Git hooks: link all of gptme-contrib's hooks
 
 - **Action:** recommended
