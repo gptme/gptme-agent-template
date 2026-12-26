@@ -109,8 +109,9 @@ git submodule update --init --recursive
   gptme runner — that runner is the failover when the Claude subscription is
   exhausted. Thresholds are env-tunable (`QUOTA_GATE_WEEKLY_THRESHOLD`).
 
-`gptme-agent run` starts a session whatever the gates say. It leaves the file
-`state/run-requested`, which the launcher deletes when it starts.
+With a gptme newer than 0.40.2, `gptme-agent run` starts a session whatever the
+gates say. It leaves the file `state/run-requested`, which the launcher deletes
+when it starts.
 
 Bypass with `FORCE_SESSION=1` for other non-TTY manual or debug runs (the gptme
 runner also skips the gate on TTY stdin — see Test Manually above):
@@ -296,7 +297,7 @@ fi
 ## Troubleshooting
 
 ### Script Exits Immediately
-- A quiet scheduled run can skip via the session gate (log: `no trigger`). That's intentional. To run anyway: `gptme-agent run`, a terminal (gptme runner), or `FORCE_SESSION=1`.
+- A quiet scheduled run can skip via the session gate (log: `no trigger`). That's intentional. To run anyway: `gptme-agent run` (gptme newer than 0.40.2), a terminal (gptme runner), or `FORCE_SESSION=1`.
 - Check that `WORKSPACE` path exists
 - Verify `gptme` is installed and in PATH
 - Review logs for error messages
