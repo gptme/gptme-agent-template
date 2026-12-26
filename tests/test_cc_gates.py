@@ -408,6 +408,21 @@ def test_remote_without_an_upstream_warns(tmp_path: Path) -> None:
     assert "git branch -u origin/master" in result.stdout
 
 
+def test_detached_head_is_named_and_not_pulled(tmp_path: Path) -> None:
+    _diverged_repo(tmp_path, local_commit=True)
+    _git(tmp_path, "checkout", "-q", "--detach")
+    head = _git(tmp_path, "rev-parse", "HEAD")
+
+    result = _run_result(tmp_path, {"FORCE_SESSION": "1"})
+
+    assert result.returncode == 0, result.stdout + result.stderr
+    assert "WARN: the workspace is not on a branch" in result.stdout
+    assert "git branch NAME" in result.stdout
+    assert "git branch -u" not in result.stdout
+    assert "invalid key" not in result.stdout + result.stderr
+    assert _git(tmp_path, "rev-parse", "HEAD") == head
+
+
 def test_upstream_that_was_never_fetched_is_pulled(tmp_path: Path) -> None:
     upstream = _diverged_repo(tmp_path, local_commit=True)
     _git(tmp_path, "reset", "-q", "--hard", "HEAD~1")

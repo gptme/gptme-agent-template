@@ -183,6 +183,8 @@ has_upstream() {
 if git_op_in_progress; then
     log "ERROR: a merge, rebase, cherry-pick or revert is already in progress, resolve it before the next run"
     exit 1
+elif ! git symbolic-ref -q HEAD >/dev/null; then
+    log "WARNING: the workspace is not on a branch (detached HEAD), so nothing is pulled and new commits are on no branch. Keep the ones made here first (git branch NAME), then go back: git switch BRANCH"
 elif ! has_upstream; then
     if [ -n "$(git remote)" ]; then
         # A remote without an upstream is a setup mistake (a push without -u): say so.

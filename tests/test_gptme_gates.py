@@ -385,6 +385,36 @@ def test_remote_without_an_upstream_warns(tmp_path: Path) -> None:
     assert "git branch -u origin/master" in result.stdout
 
 
+def test_detached_head_is_named_and_not_pulled(tmp_path: Path) -> None:
+    marker = _setup_workspace(tmp_path)
+    (tmp_path / "bin" / "git").unlink()  # this test needs real git
+    env = {
+        "PATH": "/usr/bin:/bin",
+        "HOME": str(tmp_path),
+        "GIT_CONFIG_NOSYSTEM": "1",
+        "GIT_AUTHOR_NAME": "T",
+        "GIT_AUTHOR_EMAIL": "t@example.com",
+        "GIT_COMMITTER_NAME": "T",
+        "GIT_COMMITTER_EMAIL": "t@example.com",
+    }
+    for args in (
+        ["init", "-q", "-b", "master"],
+        ["commit", "-q", "--allow-empty", "-m", "init"],
+        ["remote", "add", "origin", str(tmp_path / "nowhere.git")],
+        ["checkout", "-q", "--detach"],
+    ):
+        subprocess.run(["git", *args], cwd=tmp_path, env=env, check=True)
+
+    result = _run(tmp_path, {"FORCE_SESSION": "1"})
+
+    assert result.returncode == 0, result.stdout + result.stderr
+    assert "WARNING: the workspace is not on a branch" in result.stdout
+    assert "git branch NAME" in result.stdout
+    assert "git branch -u" not in result.stdout
+    assert "invalid key" not in result.stdout + result.stderr
+    assert marker.exists()
+
+
 def test_pull_conflict_does_not_leave_unmerged_files(tmp_path: Path) -> None:
     """With pull configured to merge, a conflicting `git pull` must not leave
     unmerged files behind for every later pull and commit to trip on."""
