@@ -35,10 +35,11 @@ CLAUDE_BIN="${CLAUDE_BIN:-claude}"
 PENDING_CMD="${AGENT_MSG_PENDING_CMD:-}"
 RUN_CMD="${AGENT_MSG_RUN_CMD:-}"
 # Separate quota ceiling for inbox runs (default 1.00 = only block at 100%
-# weekly exhaustion, not the 0.90 autonomous threshold). Set AGENT_MSG_QUOTA_GATE=0
+# weekly exhaustion, not the 0.90 autonomous threshold; a ceiling already set for
+# the gate itself is kept). Set AGENT_MSG_QUOTA_GATE=0
 # to disable quota gating for inbox runs.
 QUOTA_GATE_ENABLED="${AGENT_MSG_QUOTA_GATE:-1}"
-QUOTA_WEEKLY_THRESHOLD="${AGENT_MSG_QUOTA_WEEKLY_THRESHOLD:-1.00}"
+QUOTA_WEEKLY_THRESHOLD="${AGENT_MSG_QUOTA_WEEKLY_THRESHOLD:-${QUOTA_GATE_WEEKLY_THRESHOLD:-1.00}}"
 # =======================================
 
 NAME_LC="${AGENT_NAME,,}"

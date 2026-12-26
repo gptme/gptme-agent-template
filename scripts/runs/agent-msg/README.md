@@ -70,7 +70,8 @@ once to check; it should print your identity files.
   runs `gptme-contrib/scripts/quota-gate.sh` for the session's model, with its own
   weekly ceiling (`AGENT_MSG_QUOTA_WEEKLY_THRESHOLD`, default `1.00`, so operator mail
   does not sit behind the 0.90 autonomous weekly threshold; only blocks at 100%
-  exhausted). Set `AGENT_MSG_QUOTA_SESSION_THRESHOLD` to override the 5-hour threshold,
+  exhausted). If the service already sets the gate's own `QUOTA_GATE_WEEKLY_THRESHOLD`,
+  that value is kept. Set `AGENT_MSG_QUOTA_SESSION_THRESHOLD` to override the 5-hour threshold,
   or `AGENT_MSG_QUOTA_GATE=0` to disable quota gating for inbox runs. A blocked check
   leaves the messages pending and the attempt counters untouched; the retry timer
   re-checks. With nothing pending, the gate is not consulted at all. Like the scheduled

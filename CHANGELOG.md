@@ -37,6 +37,12 @@ do not add notes or footers between entries or after the last one.
 
 ## Entries
 
+## 2026-12-26 - Agent messages: mail has its own quota ceiling, and your own commands fit in
+
+- **Action:** optional
+- **Source:** #206
+- **Do:** If you use event-driven inbox pickup, note that message sessions now start until the weekly quota is used up, not only until 90%. To keep the old ceiling, set `AGENT_MSG_QUOTA_WEEKLY_THRESHOLD=0.90` in the service. If you run your own trigger because you list or launch differently, see `AGENT_MSG_PENDING_CMD` and `AGENT_MSG_RUN_CMD` in `scripts/runs/agent-msg/README.md`.
+
 ## 2026-12-26 - Runners: a leftover helper process no longer keeps the run lock
 
 - **Action:** recommended
