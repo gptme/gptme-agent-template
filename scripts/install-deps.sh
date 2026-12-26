@@ -64,6 +64,39 @@ detect_os() {
 
 OS=$(detect_os)
 
+# Debian, Fedora, Arch and Homebrew block `pip install --user` (PEP 668).
+case $OS in
+    macos) PIPX_HINT="brew install pipx" ;;
+    debian) PIPX_HINT="sudo apt install pipx" ;;
+    fedora) PIPX_HINT="sudo dnf install pipx" ;;
+    arch) PIPX_HINT="sudo pacman -S python-pipx" ;;
+    *) PIPX_HINT="python3 -m pip install --user pipx" ;;
+esac
+
+# try_install CMD HINT COMMAND...: run an install step. A step that fails, or that
+# leaves no CMD behind, is reported and the run goes on to the next one.
+try_install() {
+    local cmd=$1 hint=$2
+    shift 2
+    echo -e "${YELLOW}Installing $cmd...${NC}"
+    if "$@" && command -v "$cmd" &> /dev/null; then
+        return 0
+    fi
+    echo -e "${RED}✗${NC} could not install $cmd"
+    echo -e "  ${YELLOW}→ $hint${NC}"
+    return 1
+}
+
+if $INSTALL_MODE; then
+    # Tools installed below land here; later steps in this run need them. pip's own
+    # user directory differs on macOS (~/Library/Python/3.X/bin).
+    PATH="$PATH:$HOME/.local/bin:$(python3 -m site --user-base 2> /dev/null || true)/bin"
+    # Where uv and pipx install to instead, when these are set.
+    PATH="$PATH${UV_INSTALL_DIR:+:$UV_INSTALL_DIR}${UV_TOOL_BIN_DIR:+:$UV_TOOL_BIN_DIR}"
+    PATH="$PATH${XDG_BIN_HOME:+:$XDG_BIN_HOME}${XDG_DATA_HOME:+:$XDG_DATA_HOME/../bin}"
+    PATH="$PATH${PIPX_BIN_DIR:+:$PIPX_BIN_DIR}"
+fi
+
 echo -e "${BLUE}Detected OS:${NC} $OS"
 echo ""
 echo -e "${BLUE}Required Dependencies:${NC}"
@@ -84,27 +117,27 @@ if check_cmd "python3" "python3" "Install Python 3.11.5+"; then
 fi
 
 # Python package managers
-if ! check_cmd "pipx" "pipx" "python3 -m pip install --user pipx"; then
-    if $INSTALL_MODE; then
-        echo -e "${YELLOW}Installing pipx...${NC}"
-        python3 -m pip install --user pipx
-        python3 -m pipx ensurepath
+if ! check_cmd "pipx" "pipx" "$PIPX_HINT"; then
+    if $INSTALL_MODE && try_install pipx "$PIPX_HINT" python3 -m pip install --user pipx; then
+        pipx ensurepath || true
     fi
 fi
 
-if ! check_cmd "uv" "uv" "curl -LsSf https://astral.sh/uv/install.sh | sh"; then
+UV_HINT="curl -LsSf https://astral.sh/uv/install.sh | sh"
+if ! check_cmd "uv" "uv" "$UV_HINT"; then
     if $INSTALL_MODE; then
-        echo -e "${YELLOW}Installing uv...${NC}"
-        curl -LsSf https://astral.sh/uv/install.sh | sh
+        try_install uv "$UV_HINT" sh -c "$UV_HINT" || true
     fi
 fi
 
 # gptme
-if ! check_cmd "gptme" "gptme" "pipx install 'gptme[server,browser,telemetry]'"; then
+GPTME_HINT="pipx install 'gptme[server,browser,telemetry]'"
+if ! check_cmd "gptme" "gptme" "$GPTME_HINT"; then
     if $INSTALL_MODE; then
-        echo -e "${YELLOW}Installing gptme...${NC}"
-        # shellcheck disable=SC2102  # brackets are pip extras, not a range
-        pipx install gptme[server,browser,telemetry]
+        # Without pipx (see above), uv installs the same package.
+        installer=(pipx install)
+        command -v pipx &> /dev/null || installer=(uv tool install)
+        try_install gptme "$GPTME_HINT" "${installer[@]}" 'gptme[server,browser,telemetry]' || true
     fi
 fi
 
@@ -116,8 +149,7 @@ if ! check_cmd "gptme-sessions" "gptme-sessions" "uv tool install ./gptme-contri
     if $INSTALL_MODE && command -v uv &> /dev/null; then
         SESSIONS_PKG="$(dirname "$0")/../gptme-contrib/packages/gptme-sessions"
         if [[ -d "$SESSIONS_PKG" ]]; then
-            echo -e "${YELLOW}Installing gptme-sessions from vendored contrib package...${NC}"
-            uv tool install "$SESSIONS_PKG"
+            try_install gptme-sessions "uv tool install $SESSIONS_PKG" uv tool install "$SESSIONS_PKG" || true
         else
             echo -e "${YELLOW}  → gptme-contrib submodule not checked out yet; install after forking${NC}"
         fi
@@ -135,6 +167,24 @@ case $OS in
         check_cmd "jq" "jq" "brew install jq" || true
         check_cmd "gh" "GitHub CLI" "brew install gh" || true
         check_cmd "shellcheck" "shellcheck" "brew install shellcheck" || true
+        # Only git-safe-commit needs these two; the scheduled scripts do without.
+        check_cmd "flock" "flock (for git-safe-commit)" "brew install flock" || true
+        bash44=""
+        for b in bash /opt/homebrew/bin/bash /usr/local/bin/bash; do
+            # shellcheck disable=SC2016  # expanded by the bash under test
+            if command -v "$b" >/dev/null 2>&1 && "$b" -c '((BASH_VERSINFO[0] * 100 + BASH_VERSINFO[1] >= 404))' 2>/dev/null; then
+                bash44="$b"
+                break
+            fi
+        done
+        if [ -n "$bash44" ]; then
+            # shellcheck disable=SC2016  # expanded by the bash under test
+            echo -e "${GREEN}✓${NC} bash: $("$bash44" -c 'echo "$BASH_VERSION"')"
+        else
+            echo -e "${RED}✗${NC} bash: 4.4 or newer not found (for git-safe-commit)"
+            echo -e "  ${YELLOW}→ brew install bash${NC}"
+            MISSING+=("bash>=4.4")
+        fi
         ;;
     debian)
         check_cmd "tree" "tree" "sudo apt install tree" || true
@@ -175,8 +225,7 @@ else
     echo -e "  ${YELLOW}→ uv tool install prek${NC}"
     MISSING+=("prek/pre-commit")
     if $INSTALL_MODE; then
-        echo -e "${YELLOW}Installing prek (fast pre-commit runner)...${NC}"
-        uv tool install prek
+        try_install prek "uv tool install prek" uv tool install prek || true
     fi
 fi
 
@@ -218,10 +267,32 @@ echo -e "${BLUE}Memory bridge:${NC}"
 echo ""
 MEM_SETUP="$SCRIPT_DIR/setup-memory.sh"
 if [[ -f "$MEM_SETUP" ]]; then
-    # Never let a bridge hiccup abort the dependency check.
-    "$MEM_SETUP" || true
+    # Never let a bridge hiccup abort the dependency check. WORKSPACE is this
+    # checkout, whatever directory or environment the script was started from.
+    WORKSPACE="$SCRIPT_DIR/.." "$MEM_SETUP" || true
 else
     echo -e "${YELLOW}→${NC} scripts/setup-memory.sh not found — skipping memory bridge"
+fi
+
+# A finished agent (the template itself has fork.sh): can its scheduled runs push?
+# Asked the way a scheduled run does it, without anybody to type a password.
+IS_TEMPLATE=true
+[[ -f "$SCRIPT_DIR/fork.sh" ]] || IS_TEMPLATE=false
+if ! $IS_TEMPLATE && [[ -f "$SCRIPT_DIR/lib/portable.sh" ]]; then
+    echo ""
+    echo -e "${BLUE}Pushing to your remote:${NC}"
+    echo ""
+    # shellcheck source=scripts/lib/portable.sh
+    . "$SCRIPT_DIR/lib/portable.sh"
+    log() { echo -e "${RED}✗${NC} $*"; }
+    if [[ -z "$(cd "$SCRIPT_DIR" && branch_remote)" ]]; then
+        echo -e "${YELLOW}→${NC} no remote: what the agent writes stays on this machine"
+        echo "  (create an empty repository, then: git remote add origin URL && git push -u origin HEAD)"
+    elif (cd "$SCRIPT_DIR" && push_branch --dry-run); then
+        echo -e "${GREEN}✓${NC} scheduled runs can push"
+    else
+        MISSING+=("a working git push")
+    fi
 fi
 
 # Summary
@@ -231,8 +302,12 @@ echo -e "${BLUE}==============================${NC}"
 if [[ ${#MISSING[@]} -eq 0 ]]; then
     echo -e "${GREEN}All dependencies installed!${NC}"
     echo ""
-    echo "You're ready to fork. Run:"
-    echo "  ./fork.sh <path> [<agent-name>]"
+    if $IS_TEMPLATE; then
+        echo "You're ready to fork. Run:"
+        echo "  ./scripts/fork.sh <path> [<agent-name>]"
+    else
+        echo "Your agent is ready. Start it with: gptme \"hello\""
+    fi
     exit 0
 else
     echo -e "${YELLOW}Missing ${#MISSING[@]} dependencies:${NC} ${MISSING[*]}"

@@ -1,0 +1,72 @@
+#!/usr/bin/env python3
+"""BSD behaviour for the few commands whose GNU forms fail on a Mac.
+
+Linked as date, mktemp, stat, sed and realpath. Refuses what a Mac refuses and
+hands everything else to the real command. Not an emulation: only the
+differences that have broken a script of ours are here.
+"""
+
+import os
+import subprocess
+import sys
+
+name = os.path.basename(sys.argv[0])
+args = sys.argv[1:]
+
+
+def refuse(reason: str) -> None:
+    print(f"{name}: {reason} (BSD)", file=sys.stderr)
+    sys.exit(1)
+
+
+def real(argv: list[str]) -> None:
+    for directory in ("/bin", "/usr/bin"):
+        path = os.path.join(directory, name)
+        if os.path.exists(path):
+            os.execv(path, [name, *argv])
+    refuse("not found")
+
+
+if name == "date":
+    if any(a.startswith(("--", "-d", "-I", "-r@")) for a in args):
+        refuse(f"illegal option {args}")
+    if "-j" in args and "-f" in args:
+        # date -j [-u] -f FORMAT VALUE +OUTPUT
+        import datetime
+
+        i = args.index("-f")
+        try:
+            when = datetime.datetime.strptime(args[i + 2], args[i + 1])
+        except ValueError:
+            refuse("Failed conversion")
+        if "-u" in args:
+            when = when.replace(tzinfo=datetime.timezone.utc)
+        output = args[i + 3][1:]
+        print(output.replace("%s", str(int(when.timestamp()))))
+        sys.exit(0)
+elif name == "mktemp":
+    # Only trailing Xs are replaced: x-XXXX.md is created under that very name.
+    templates = [a for a in args if not a.startswith("-")]
+    if any(a.startswith("--") for a in args):
+        refuse(f"illegal option {args}")
+    if templates and not templates[-1].endswith("X"):
+        path = templates[-1]
+        if "-d" in args:
+            sys.exit(subprocess.call(["mkdir", path]))
+        try:
+            os.close(os.open(path, os.O_CREAT | os.O_EXCL, 0o600))
+        except FileExistsError:
+            refuse(f"mkstemp failed on {path}: File exists")
+        print(path)
+        sys.exit(0)
+elif name == "stat" and any(a.startswith(("-c", "--")) for a in args):
+    refuse("illegal option -- c")
+elif name == "sed" and args[:1] == ["-i"]:
+    # The word after -i is the backup suffix, not the program.
+    if len(args) < 2 or args[1] != "":
+        refuse("invalid command code (-i takes a suffix)")
+    real(["-i", *args[2:]])
+elif name == "realpath" and any(a.startswith("-") and a != "-q" for a in args):
+    refuse("illegal option")
+
+real(args)

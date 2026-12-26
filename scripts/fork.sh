@@ -420,9 +420,8 @@ fi
 # no-op on a pure-gptme host (no ~/.claude), it creates the Claude Code bridge
 # symlink into memory/ otherwise, so a fresh fork's memory is version-controlled
 # from the start instead of silently landing outside the repo.
-# WORKSPACE must be absolute: TARGET_DIR may be relative (./name), and inside
-# the subshell it would resolve a second time below the target.
-(cd "${TARGET_DIR}" && WORKSPACE="$(pwd)" scripts/setup-memory.sh) || true
+# WORKSPACE is set so that a value from the caller's environment is not used.
+(cd "${TARGET_DIR}" && WORKSPACE="$(pwd -P)" scripts/setup-memory.sh) || true
 
 # Create initial setup task from template. The copy sits one level above the
 # template, so rewrite its ../../docs/ links to ../docs/ (portable sed, no -i).

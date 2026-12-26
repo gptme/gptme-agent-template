@@ -28,6 +28,8 @@ RUNNER = (
     / "autonomous-run-cc.sh"
 )
 
+LIB = Path(__file__).resolve().parents[1] / "scripts" / "lib"
+
 
 def _setup_workspace(tmp_path: Path) -> None:
     """Scaffold a minimal workspace so the runner resolves correctly.
@@ -44,12 +46,13 @@ def _setup_workspace(tmp_path: Path) -> None:
     rewritten = source.replace(
         'AGENT_NAME="YourAgent"', f'AGENT_NAME="{agent_name}"'
     ).replace(
-        'LOCKFILE="/tmp/${AGENT_NAME,,}-autonomous.lock"',
+        'LOCKFILE="/tmp/${NAME_LC}-autonomous.lock"',
         f'LOCKFILE="{_lockfile(tmp_path)}"',
     )
     if _lockfile(tmp_path).name not in rewritten:
         raise AssertionError("failed to rewrite LOCKFILE in runner")
     (scripts_dir / "autonomous-run-cc.sh").write_text(rewritten)
+    shutil.copytree(LIB, tmp_path / "scripts" / "lib")
 
     # Stub executables: git and claude must exit 0 for non-gate tests
     bin_dir = tmp_path / "bin"
@@ -190,14 +193,14 @@ def test_journal_is_available_with_identity_opt_out(tmp_path: Path) -> None:
 
 
 @pytest.mark.parametrize("force_session", ["0", "1"])
-def test_missing_flock_refuses_run_even_when_budget_gates_are_bypassed(
+def test_unavailable_lock_refuses_run_even_when_budget_gates_are_bypassed(
     tmp_path: Path, force_session: str
 ) -> None:
     _setup_workspace(tmp_path)
-    # A service PATH without flock, independent of the developer's installation.
+    # A service PATH without python3, which takes the lock.
     # These are all the external commands used before lock acquisition.
     bindir = tmp_path / "bin"
-    for name in ("bash", "dirname", "date", "cat"):
+    for name in ("bash", "dirname", "date", "cat", "tr"):
         executable = shutil.which(name)
         assert executable
         (bindir / name).symlink_to(executable)
@@ -205,10 +208,9 @@ def test_missing_flock_refuses_run_even_when_budget_gates_are_bypassed(
         tmp_path, {"PATH": str(bindir), "FORCE_SESSION": force_session}
     )
     assert result.returncode == 1, result.stdout + result.stderr
-    assert "ERROR: flock is required" in result.stdout
+    assert "failed (exit 127), not a held lock" in result.stdout
     assert "autonomous run starting" not in result.stdout
     assert "Another autonomous run is active" not in result.stdout
-    assert not _lockfile(tmp_path).exists()
 
 
 def test_finds_programs_in_local_bin(tmp_path: Path) -> None:
@@ -732,6 +734,7 @@ def test_stop_during_the_pull_leaves_no_unfinished_rebase(tmp_path: Path) -> Non
         "#!/bin/bash\n"
         '/usr/bin/git "$@"; rc=$?\n'
         f"[ \"$1\" != pull ] || {{ touch '{ready}'; sleep 5; }}\n"
+        '[ "$1" != remote ] || echo origin\n'
         "exit $rc\n"
     )
     git.chmod(0o755)
@@ -754,11 +757,12 @@ def test_stop_during_the_session_still_pushes(tmp_path: Path) -> None:
     )
     (tmp_path / "bin" / "git").write_text(
         f"#!/bin/bash\n[ \"$1\" != push ] || touch '{pushed}'\n"
+        '[ "$1" != remote ] || echo origin\n'
     )
-    script = tmp_path / "scripts" / "runs" / "autonomous" / "autonomous-run-cc.sh"
+    script = tmp_path / "scripts" / "lib" / "portable.sh"
     # `timeout` moves itself to its own process group; systemd signals it too.
     script.write_text(
-        script.read_text().replace("\ntimeout ", "\ntimeout --foreground ")
+        script.read_text().replace(' timeout "$@"', ' timeout --foreground "$@"')
     )
 
     code, output = _stop_run_when(tmp_path, ready, signal.SIGTERM)
@@ -784,10 +788,11 @@ def test_stop_during_the_session_pushes_when_nothing_reads_the_output(
     )
     (tmp_path / "bin" / "git").write_text(
         f"#!/bin/bash\n[ \"$1\" != push ] || touch '{pushed}'\n"
+        '[ "$1" != remote ] || echo origin\n'
     )
-    script = tmp_path / "scripts" / "runs" / "autonomous" / "autonomous-run-cc.sh"
+    script = tmp_path / "scripts" / "lib" / "portable.sh"
     script.write_text(
-        script.read_text().replace("\ntimeout ", "\ntimeout --foreground ")
+        script.read_text().replace(' timeout "$@"', ' timeout --foreground "$@"')
     )
 
     code, _ = _stop_run_when(tmp_path, ready, sig, close_output=True)
@@ -848,6 +853,7 @@ def test_stop_during_the_push_keeps_a_finished_session_counted(tmp_path: Path) -
     (tmp_path / "bin" / "claude").write_text("#!/bin/bash\nexit 0\n")
     (tmp_path / "bin" / "git").write_text(
         f"#!/bin/bash\n[ \"$1\" != push ] || {{ touch '{ready}'; sleep 5; }}\n"
+        '[ "$1" != remote ] || echo origin\n'
     )
     code, output = _stop_run_when(tmp_path, ready, signal.SIGTERM)
     assert code == -signal.SIGTERM, output

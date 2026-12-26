@@ -5,12 +5,34 @@
 #   1. Helper-unavailable route (fallback plain commit, no git-safe-commit)
 #   2. Helper-present route (git-safe-commit stub present)
 #   3. Staged rename where source tail matches a memory file (was exit 128 / silent corruption)
+#   4. Added-then-deleted (AD) path must not block later memory commits
 set -euo pipefail
 
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 COMMIT_MEMORY="$SCRIPT_DIR/commit-memory.sh"
 PASS=0
 FAIL=0
+
+# commit-memory.sh uses git-safe-commit only where flock and bash >= 4.4 exist. The
+# stubs below need neither, so stand-ins keep those tests on that route on every
+# machine. The bash one only answers the version question; the rest it passes on.
+SHIMS="$(mktemp -d)"
+trap 'rm -rf "$SHIMS"' EXIT
+if ! command -v flock >/dev/null 2>&1; then
+    printf '#!/bin/sh\nexit 0\n' >"$SHIMS/flock"
+fi
+REAL_BASH="$(command -v bash)"
+if ! "$REAL_BASH" -c '((BASH_VERSINFO[0] * 100 + BASH_VERSINFO[1] >= 404))'; then
+    cat >"$SHIMS/bash" <<SHIM
+#!/bin/sh
+case "\$2" in *BASH_VERSINFO*) exit 0 ;; esac
+exec "$REAL_BASH" "\$@"
+SHIM
+fi
+for shim in "$SHIMS"/*; do
+    [ ! -e "$shim" ] || chmod +x "$shim"
+done
+PATH="$SHIMS:$PATH"
 
 run_test() {
     local name="$1"
@@ -38,6 +60,8 @@ setup_repo() {
     touch "$dir/memory/.keep"
     # Copy the script under test into the repo so BASH_SOURCE[0] resolves to the right root.
     cp "$COMMIT_MEMORY" "$dir/scripts/commit-memory.sh"
+    mkdir -p "$dir/scripts/lib"
+    cp "$SCRIPT_DIR/lib/portable.sh" "$dir/scripts/lib/portable.sh"
     chmod +x "$dir/scripts/commit-memory.sh"
     git -C "$dir" add .
     ALLOW_GIT_IDENTITY=1 git -C "$dir" commit -q -m "init"
@@ -75,11 +99,13 @@ while [[ $# -gt 0 ]]; do
 done
 git add -- "${files[@]}"
 ALLOW_GIT_IDENTITY=1 git commit -m "$msg" -- "${files[@]}"
+touch "$(git rev-parse --git-dir)/helper-ran"
 STUB
     chmod +x "$repo/scripts/git-safe-commit"
     echo "helper-data" >"$repo/memory/via-helper.md"
     (cd "$repo" && ALLOW_GIT_IDENTITY=1 MEMORY_DIR=memory bash scripts/commit-memory.sh) || return 1
     git -C "$repo" log --oneline --grep="periodic sweep" | grep -q . || { echo "  no sweep commit found"; return 1; }
+    [ -e "$repo/.git/helper-ran" ] || { echo "  git-safe-commit did not run"; return 1; }
     git -C "$repo" show HEAD -- memory/via-helper.md | grep -q "helper-data" || { echo "  via-helper.md not in HEAD"; return 1; }
     rm -rf "$repo"
 }
@@ -194,6 +220,8 @@ test_custom_dir_space_collision() {
     echo "inside" >"$repo/ab memory/baseline.md"
     echo "unrelated" >"$repo/memory/baseline.md"
     cp "$COMMIT_MEMORY" "$repo/scripts/commit-memory.sh"
+    mkdir -p "$repo/scripts/lib"
+    cp "$SCRIPT_DIR/lib/portable.sh" "$repo/scripts/lib/portable.sh"
     chmod +x "$repo/scripts/commit-memory.sh"
     git -C "$repo" add .
     ALLOW_GIT_IDENTITY=1 git -C "$repo" commit -q -m "init"
@@ -212,12 +240,70 @@ test_custom_dir_space_collision() {
     rm -rf "$repo"
 }
 
+# Test 7: AD (added to the index, then deleted from disk) plus a real new file.
+# Before the fix: the sweep git-adds the missing path, the commit pathspec fails,
+# and a git-safe-commit that restores the index repeats the failure forever.
+# The stub restores the index on failure so a passing test cannot be the
+# fallback's "fail once, then recover" path. The sweep must commit real.md,
+# leave a.md as AD, and make the next sweep a no-op.
+test_added_then_deleted_does_not_block() {
+    local repo before_count after_count
+    repo="$(mktemp -d)"
+    setup_repo "$repo"
+    cat >"$repo/scripts/git-safe-commit" <<'STUB'
+#!/usr/bin/env bash
+set -euo pipefail
+files=(); msg=""
+while [[ $# -gt 0 ]]; do
+    case "$1" in
+        -m) msg="$2"; shift 2 ;;
+        --) shift; files+=("$@"); break ;;
+        *) files+=("$1"); shift ;;
+    esac
+done
+index_backup="$(mktemp)"
+cp "$(git rev-parse --git-path index)" "$index_backup"
+set +e
+git add -- "${files[@]}"
+add_rc=$?
+commit_rc=$add_rc
+if [[ $add_rc -eq 0 ]]; then
+    ALLOW_GIT_IDENTITY=1 git commit -m "$msg" -- "${files[@]}"
+    commit_rc=$?
+fi
+set -e
+if [[ $commit_rc -ne 0 ]]; then
+    cp "$index_backup" "$(git rev-parse --git-path index)"
+    rm -f "$index_backup"
+    exit "$commit_rc"
+fi
+rm -f "$index_backup"
+touch "$(git rev-parse --git-dir)/helper-ran"
+STUB
+    chmod +x "$repo/scripts/git-safe-commit"
+    echo "x" >"$repo/memory/a.md"
+    git -C "$repo" add memory/a.md
+    rm "$repo/memory/a.md"
+    echo "keep" >"$repo/memory/real.md"
+    (cd "$repo" && ALLOW_GIT_IDENTITY=1 MEMORY_DIR=memory bash scripts/commit-memory.sh) || return 1
+    [ -e "$repo/.git/helper-ran" ] || { echo "  git-safe-commit did not run"; return 1; }
+    git -C "$repo" show HEAD -- memory/real.md | grep -q "keep" || { echo "  real.md not in HEAD"; return 1; }
+    status=$(git -C "$repo" status --porcelain -- memory/a.md)
+    [[ "$status" == "AD memory/a.md" ]] || { echo "  memory/a.md is '$status', want AD"; return 1; }
+    before_count=$(git -C "$repo" rev-list --count HEAD)
+    (cd "$repo" && ALLOW_GIT_IDENTITY=1 MEMORY_DIR=memory bash scripts/commit-memory.sh) || return 1
+    after_count=$(git -C "$repo" rev-list --count HEAD)
+    [ "$before_count" -eq "$after_count" ] || { echo "  second sweep created an extra commit"; return 1; }
+    rm -rf "$repo"
+}
+
 run_test "helper-unavailable fallback" test_no_helper
 run_test "helper-present route" test_with_helper
 run_test "staged rename with outside-memory source-tail collision" test_staged_rename_outside_source
 run_test "in-memory rename: both sides committed, second sweep is no-op" test_in_memory_rename
 run_test "standalone staged deletion: committed by sweep, second sweep is no-op" test_staged_deletion
 run_test "custom MEMORY_DIR with space: rename source must not collide with unrelated file" test_custom_dir_space_collision
+run_test "added-then-deleted (AD) does not block later memory commits" test_added_then_deleted_does_not_block
 
 echo ""
 echo "Results: $PASS passed, $FAIL failed"

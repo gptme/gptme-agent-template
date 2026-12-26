@@ -57,11 +57,10 @@ Edit the prompt template in your chosen script to:
 
 ### 3. Test Manually
 
-The Claude Code backend needs util-linux `flock`, including its `-E` option, on
-the `PATH` of whatever starts it. For a systemd service, check the `PATH` set in
-the unit, not just your interactive shell. If `flock` is missing or fails,
-`autonomous-run-cc.sh` exits with an error before launching, even with
-`FORCE_SESSION=1`.
+The Claude Code backend takes a lock with `python3`, so that must be on the `PATH`
+of whatever starts it. For a systemd service, check the `PATH` set in the unit,
+not just your interactive shell. If the lock can't be taken, `autonomous-run-cc.sh`
+exits with an error before launching, even with `FORCE_SESSION=1`.
 
 Run the script directly to verify it works:
 
@@ -166,9 +165,22 @@ On a server you only visit over SSH, the timer stops when you log out;
 `dotfiles/.config/systemd/user/`. Workspaces made from it don't contain them.
 Replace the paths, and set `Unit=` in the timer to the name of your service.
 
-This section covers Linux systemd only. The CLI also offers launchd installation,
-but the shell launchers contain GNU-tool/Bash-version assumptions; do not assume
-these manual instructions verify stock macOS compatibility.
+### Schedule with launchd (macOS)
+
+`gptme-agent install`, `run`, `logs`, `status` and `stop` work the same way and
+use launchd. The launchers run with what a Mac has (bash 3.2, no `timeout` or
+`flock`). `scripts/git-safe-commit`, which the prompt tells the agent to commit
+with, needs two more: `brew install bash flock`. `./scripts/install-deps.sh`
+checks this. The drop-in file above for the Claude Code launcher is for systemd
+only.
+
+### Pushing
+
+After every session the launcher pushes the branch the workspace is on, whatever
+its name, to the branch of the same name. If that fails, the reason is in the log
+(`could not push`), and the next session is told how many commits have not reached
+the remote and since when. `./scripts/install-deps.sh` tries a push without
+sending anything, so you can find out before the first night.
 
 ## CASCADE Workflow
 

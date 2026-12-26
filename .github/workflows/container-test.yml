@@ -48,3 +48,30 @@ jobs:
       run: |
         echo "Container E2E tests completed"
         echo "See output above for detailed test results"
+
+  # The scheduled scripts with what a stock Mac has. The container is quick and
+  # can be run anywhere; the Mac is the real thing and installs the schedule too.
+  mac-stand-in:
+    name: Scheduled scripts (Mac stand-in)
+    runs-on: ubuntu-latest
+    steps:
+    - uses: actions/checkout@v4
+      with:
+        submodules: true
+    - run: docker build -t agent-template-mac -f tests/mac/Dockerfile .
+    - run: docker run --rm agent-template-mac
+
+  mac:
+    name: Scheduled scripts (macOS)
+    runs-on: macos-latest
+    timeout-minutes: 15
+    steps:
+    - uses: actions/checkout@v4
+      with:
+        submodules: true
+    - uses: actions/setup-python@v5
+      with:
+        python-version: '3.12'
+    - run: /bin/bash tests/mac/run-tests.sh
+    - run: python3 -m pip install gptme
+    - run: /bin/bash tests/mac/schedule-test.sh

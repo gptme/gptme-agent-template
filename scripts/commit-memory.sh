@@ -37,6 +37,21 @@ MEMORY_DIR="${MEMORY_DIR:-memory}"
 MEMORY_PATH="$REPO_ROOT/$MEMORY_DIR"
 
 cd "$REPO_ROOT"
+# shellcheck source=scripts/lib/portable.sh
+. "$REPO_ROOT/scripts/lib/portable.sh"
+
+# take_lock FD REASON: end this sweep quietly if somebody holds the lock.
+take_lock() {
+    local rc=0
+    lock_fd "$1" || rc=$?
+    [ "$rc" -ne 0 ] || return 0
+    if [ "$rc" -eq 75 ]; then
+        echo "commit-memory: $2 — skipping"
+        exit 0
+    fi
+    echo "commit-memory: ERROR: could not take the lock (exit $rc)" >&2
+    exit 1
+}
 
 if [ ! -d "$MEMORY_PATH" ]; then
     echo "commit-memory: no $MEMORY_DIR/ directory — nothing to do"
@@ -48,10 +63,7 @@ fi
 # don't share a lock.
 GIT_DIR="$(git rev-parse --git-dir)"
 exec 9>"$GIT_DIR/commit-memory.lock"
-if ! flock -n 9; then
-    echo "commit-memory: another sweep is running — skipping"
-    exit 0
-fi
+take_lock 9 "another sweep is running"
 
 # Collect uncommitted memory files (modified + untracked), newline-safe.
 # --others --exclude-standard honors .gitignore (skips memory/pending-*.md).
@@ -86,6 +98,16 @@ while IFS= read -r -d '' entry; do
         commit_paths+=("$path")
         continue
     fi
+    # AD/RD/CD: staged add/rename/copy whose destination was then deleted on disk.
+    # Skip it. git add would drop the index entry and fail the pathspec; git rm --cached
+    # would change the shared index without holding commit.lock.
+    if [[ "$code" == "AD" || "$code" == "RD" || "$code" == "CD" ]]; then
+        # R/C entries are followed by a second NUL-terminated source path token; discard it.
+        if [[ "${code:0:1}" == "R" || "${code:0:1}" == "C" ]]; then
+            IFS= read -r -d '' _ || true
+        fi
+        continue
+    fi
     add_files+=("$path")
     commit_paths+=("$path")
     # R or C in the index column means the next NUL token is the source path.
@@ -111,23 +133,31 @@ MSG="chore(memory): periodic sweep — commit ${#commit_paths[@]} file(s)"
 # "pathspec did not match any files"). Fall back to the plain path when rename
 # sources are present; our own flock (above) already serializes against other sweeps.
 SAFE_COMMIT="$REPO_ROOT/scripts/git-safe-commit"
+# git-safe-commit needs flock and bash >= 4.4, which a stock Mac lacks (it looks
+# for a newer bash in these places itself). Without them, commit below instead.
+safe_commit_runs() {
+    local shell
+    [ -x "$SAFE_COMMIT" ] && command -v flock >/dev/null 2>&1 || return 1
+    for shell in bash /opt/homebrew/bin/bash /usr/local/bin/bash /opt/local/bin/bash; do
+        # shellcheck disable=SC2016  # expanded by the bash under test
+        "$shell" -c '((BASH_VERSINFO[0] * 100 + BASH_VERSINFO[1] >= 404))' 2>/dev/null && return 0
+    done
+    return 1
+}
 has_rename_sources=$(( ${#commit_paths[@]} - ${#add_files[@]} ))
-if [ -x "$SAFE_COMMIT" ] && [ "$has_rename_sources" -eq 0 ]; then
+if [ "$has_rename_sources" -eq 0 ] && safe_commit_runs; then
     # No rename/deletion-only sources — git-safe-commit handles the full add+commit
     # cycle under its own commit.lock (serializes against concurrent session commits).
     # Scope the dirty-worktree guard to off: a hot worktree may legitimately carry
     # unrelated unstaged edits from a live session that this sweep must not block on.
     GIT_SAFE_COMMIT_DIRTY_GUARD=off "$SAFE_COMMIT" "${add_files[@]}" -m "$MSG"
 else
-    # Fallback path (rename/deletion sources present, or git-safe-commit absent).
+    # Fallback path (rename/deletion sources present, or git-safe-commit can't run).
     # Must also serialize against session commits that hold commit.lock via
     # git-safe-commit — our commit-memory.lock only serializes sweeps against each
     # other, not against session commits. Use non-blocking so we skip rather than stall.
     exec 10>"$GIT_DIR/commit.lock"
-    if ! flock -n 10; then
-        echo "commit-memory: session commit in flight — skipping"
-        exit 0
-    fi
+    take_lock 10 "session commit in flight"
     if [ ${#add_files[@]} -gt 0 ]; then
         git add -- "${add_files[@]}"
     fi

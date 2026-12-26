@@ -28,6 +28,9 @@ SCRIPT_TIMEOUT=3000  # 50 minutes in seconds (allows hourly scheduling with buff
 # where pipx and uv put gptme.
 export PATH="$PATH:$HOME/.local/bin"
 
+# shellcheck source=scripts/lib/portable.sh
+. "$WORKSPACE/scripts/lib/portable.sh"
+
 # Function to log with timestamp
 log() {
     echo "[$(date +'%Y-%m-%d %H:%M:%S')] $*"
@@ -90,15 +93,12 @@ cleanup() {
 trap cleanup EXIT
 trap 'log "ERROR: Script failed at line $LINENO"' ERR
 
-# Detect scheduled vs manual before any gate. systemd sets INVOCATION_ID on
-# service processes; a direct terminal run does not. Identify the invocation
-# here so a TTY/manual run skips the session gate instead of no-op'ing the
+# Detect scheduled vs manual before any gate. Identify the invocation here so a TTY/manual run skips the session gate instead of no-op'ing the
 # README "Test Manually" path. RUN_TYPE also feeds the gptme prompt later.
-if [ -n "${INVOCATION_ID:-}" ]; then
-    RUN_TYPE="Scheduled (systemd)"
-else
-    RUN_TYPE="Manual"
-fi
+case "$(run_trigger)" in
+    manual) RUN_TYPE="Manual" ;;
+    *) RUN_TYPE="Scheduled ($(run_trigger))" ;;
+esac
 
 # --- Pre-run session gate (from gptme-contrib) ---
 # Skip quiet scheduled runs when there's no trigger. Lives in gptme-contrib and
@@ -220,11 +220,12 @@ PROMPT_FILE=/tmp/autonomous-prompt-$$.txt
 cat > "$PROMPT_FILE" <<EOF
 You are $AGENT_NAME, running autonomously.
 
-**Current Time**: $(date --iso=minutes)
+**Current Time**: $(date +%Y-%m-%dT%H:%M%z)
 **Run Type**: $RUN_TYPE
 **Context Budget**: 200k tokens (use ~160k for work, save ~40k margin for completion)
 
 **Recent Activity**: You have summaries of recent conversations via GPTME_CHAT_HISTORY.
+$(unpushed_note)
 
 ## Required Workflow
 
@@ -270,7 +271,7 @@ Focus on EXECUTION over planning. Three-step workflow optimized for doing work:
 - Never commit directly to master/main on external repos
 
 **For Workspace Repo**:
-- Can commit directly to master
+- Can commit directly to the branch it is on
 - Follow Conventional Commits format
 
 ## Critical File Operations
@@ -320,13 +321,8 @@ if [ "${AGENT_SESSION_IDENTITY:-1}" = "1" ]; then
         # closed set of child-spawn mechanisms and drops systemd/manual to null;
         # the trigger lives only in the cause object. A real spawner may set it.
         # Dispatch cause: `post_session` reads these names from the environment.
-        if [ -n "${INVOCATION_ID:-}" ]; then
-            DISPATCH_CAUSE_KIND="systemd"
-            export AGENT_DISPATCH_ID="${AGENT_DISPATCH_ID:-$INVOCATION_ID}"
-        else
-            DISPATCH_CAUSE_KIND="manual"
-            export AGENT_DISPATCH_ID="${AGENT_DISPATCH_ID:-$$}"
-        fi
+        DISPATCH_CAUSE_KIND="$(run_trigger)"
+        export AGENT_DISPATCH_ID="${AGENT_DISPATCH_ID:-${INVOCATION_ID:-$$}}"
         # AGENT_PARENT_SESSION_ID is passed through, never defaulted: inventing
         # a parent would fabricate lineage.
         if [ -z "${AGENT_DISPATCH_CAUSE:-}" ]; then
@@ -388,9 +384,13 @@ print(json.dumps({
 
 # Run gptme with the autonomous prompt (with timeout)
 log "Starting gptme session..."
-timeout "$SCRIPT_TIMEOUT" gptme --non-interactive "${GPTME_NAME_ARGS[@]}" "$PROMPT_FILE" 2>&1 || EXIT_CODE=$?
+run_with_timeout "$SCRIPT_TIMEOUT" gptme --non-interactive "${GPTME_NAME_ARGS[@]}" "$PROMPT_FILE" 2>&1 || EXIT_CODE=$?
 EXIT_CODE=${EXIT_CODE:-0}
 record_session
+
+# Safety net: push what the session committed. A failure is in the log, and the
+# next session is told (unpushed_note above).
+push_branch || true
 
 # Check exit status
 if [ "$EXIT_CODE" -eq 0 ]; then

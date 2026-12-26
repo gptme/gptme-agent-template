@@ -213,9 +213,9 @@ script that is absent (submodules not checked out, a dangling symlink into
 `gptme-contrib`, a renamed upstream script) would otherwise refuse every tool
 call and the session could not repair itself. The launcher skips a missing
 script or interpreter with exit 0 and logs it to
-`${CLAUDE_HOOK_MISS_LOG:-$TMPDIR/claude-hook-missing.log}`. `--no-block` marks
-advisory hooks (lesson matching, session records): their exit 2 becomes 1, so
-an error is shown but never blocks. When you add a hook, route it through the
+`${CLAUDE_HOOK_MISS_LOG:-${XDG_STATE_HOME:-$HOME/.local/state}/claude-hooks/missing.log}`.
+`--no-block` marks advisory hooks (lesson matching, session records): their
+exit 2 becomes 1, so an error is shown but never blocks. When you add a hook, route it through the
 launcher and leave `--no-block` off only if it blocks on purpose; keep
 `run-hook.sh` a regular file, never a symlink into the submodule.
 
