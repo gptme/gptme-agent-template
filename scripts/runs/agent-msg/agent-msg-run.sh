@@ -60,6 +60,9 @@ if ! command -v flock >/dev/null 2>&1; then
     log "ERROR: flock is required (util-linux); install it and check the service PATH"
     exit 1
 fi
+# Helpers that may leave a background process behind (a tmux server, a fetch) are
+# started with the lock fds closed: such a process would hold the slot as long as
+# it lives. systemd ends it with the unit; a run by hand does not.
 exec 9>"$LOCKFILE"
 SLOT_RC=0
 flock -n -E 75 9 || SLOT_RC=$?
@@ -73,16 +76,18 @@ fi
 
 # --- Discovery -------------------------------------------------------------
 if [ -n "$PENDING_CMD" ]; then
-    # Custom pending command: must print one inbox filename per line.
-    PENDING_OUT="$(AGENT_NAME="$AGENT_NAME" bash -c "$PENDING_CMD" 2>&1)" || {
+    # Custom pending command: must print one inbox filename per line. A name printed
+    # twice would be counted twice, so keep the first; a failed step in a pipeline
+    # must not read as an empty inbox.
+    PENDING_OUT="$(AGENT_NAME="$AGENT_NAME" bash -o pipefail -c "$PENDING_CMD" 2>&1 9>&-)" || {
         log "ERROR: AGENT_MSG_PENDING_CMD failed: $PENDING_OUT"
         exit 1
     }
-    mapfile -t PENDING_RAW < <(printf '%s\n' "$PENDING_OUT" | sed '/^[[:space:]]*$/d')
+    mapfile -t PENDING_RAW < <(printf '%s\n' "$PENDING_OUT" | sed '/^[[:space:]]*$/d' | awk '!seen[$0]++')
 else
     # `pending` applies messages/no-reply-subject-patterns and the reply window, so
     # this script and an interactive session agree on what is owed.
-    PENDING_OUT="$(AGENT_NAME="$AGENT_NAME" "$GPTMAIL_BIN" agent pending 2>&1)" || {
+    PENDING_OUT="$(AGENT_NAME="$AGENT_NAME" "$GPTMAIL_BIN" agent pending 2>&1 9>&-)" || {
         log "ERROR: '$GPTMAIL_BIN agent pending' failed: $PENDING_OUT"
         exit 1
     }
@@ -203,7 +208,7 @@ elif [ -f "$QUOTA_GATE_SCRIPT" ]; then
     fi
     # shellcheck source=/dev/null
     source "$QUOTA_GATE_SCRIPT"
-    if ! quota_gate_check --model "$MODEL"; then
+    if ! quota_gate_check --model "$MODEL" 9>&-; then
         log "quota gate blocked: ${#DISPATCH[@]} message(s) stay pending; the retry timer will re-check"
         exit 0
     fi
@@ -280,7 +285,7 @@ fi
 
 if [ -z "$RUN_CMD" ]; then
     SYSPROMPT_FILE="$(mktemp "/tmp/${NAME_LC}-agent-msg-sysprompt-XXXXXX")"
-    if ! "$WORKSPACE/scripts/build-system-prompt.sh" >"$SYSPROMPT_FILE"; then
+    if ! "$WORKSPACE/scripts/build-system-prompt.sh" >"$SYSPROMPT_FILE" 8>&- 9>&-; then
         log "ERROR: build-system-prompt.sh failed; no session launched and attempt counters unchanged"
         exit 1
     fi

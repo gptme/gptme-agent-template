@@ -5,9 +5,11 @@ gptmail, claude and build-system-prompt.sh are stubs, so no model session starts
 
 from __future__ import annotations
 
+import contextlib
 import json
 import os
 import shutil
+import signal
 import stat
 import re
 import subprocess
@@ -795,6 +797,31 @@ def test_custom_pending_cmd_failure_exits_nonzero(tmp_path: Path) -> None:
     assert _launch_count(w) == 0
 
 
+def test_custom_pending_cmd_that_fails_inside_a_pipeline_is_an_error(
+    tmp_path: Path,
+) -> None:
+    """An empty list would also drop the attempt counters."""
+    w = _workspace(tmp_path, [MSG])
+    attempts = tmp_path / "state" / "attempts" / MSG
+    attempts.parent.mkdir(parents=True)
+    attempts.write_text("2\n")
+    w["env"]["AGENT_MSG_PENDING_CMD"] = "false | sed p"
+    r = _run(w)
+    assert r.returncode == 1
+    assert "AGENT_MSG_PENDING_CMD failed" in r.stdout
+    assert attempts.read_text() == "2\n"
+
+
+def test_name_listed_twice_uses_up_no_attempt_when_busy(tmp_path: Path) -> None:
+    w = _workspace(tmp_path, [MSG])
+    w["env"]["AGENT_MSG_PENDING_CMD"] = f"echo {MSG}; echo {MSG}"
+    w["env"]["AGENT_MSG_RUN_CMD"] = "exit 75"
+    r = _run(w)
+    assert r.returncode == 0, r.stderr
+    assert r.stdout.count("dispatch: msg=") == 1
+    assert not (tmp_path / "state" / "attempts" / MSG).exists()
+
+
 def test_custom_run_cmd_receives_files_and_skips_sysprompt(tmp_path: Path) -> None:
     w = _workspace(tmp_path, [MSG])
     # Break build-system-prompt.sh to prove custom runner does not require it.
@@ -851,3 +878,39 @@ def test_quota_gate_uses_inbox_weekly_threshold_and_can_be_disabled(
     assert r2.returncode == 0, r2.stderr
     assert "quota gate disabled" in r2.stdout
     assert _launch_count(w2) == 1
+
+
+def _lock_is_free(lock: Path) -> bool:
+    return subprocess.run(["flock", "-n", str(lock), "true"]).returncode == 0
+
+
+@pytest.mark.parametrize("helper", ["gptmail", "quota-gate", "build-system-prompt"])
+def test_background_process_of_a_helper_does_not_keep_the_locks(
+    tmp_path: Path, helper: str
+) -> None:
+    """The quota check can start a tmux server and the context script a fetch."""
+    w = _workspace(tmp_path, [MSG])
+    w["env"]["AGENT_MSG_SINGLE_LANE"] = "1"
+    pid_file = tmp_path / "background.pid"
+    leave = f'sleep 60 >/dev/null 2>&1 &\necho $! > "{pid_file}"\n'
+    gate = _quota_gate(tmp_path, True)
+    w["env"]["AGENT_MSG_QUOTA_GATE_SCRIPT"] = str(gate)
+    if helper == "quota-gate":
+        gate.write_text(f"quota_gate_check() {{\n{leave}}}\n")
+    else:
+        path = (
+            Path(w["env"]["GPTMAIL_BIN"])
+            if helper == "gptmail"
+            else w["script"].parents[2] / "build-system-prompt.sh"
+        )
+        path.write_text(path.read_text() + leave)
+    try:
+        assert _run(w).returncode == 0
+        assert _launch_count(w) == 1
+        os.kill(int(pid_file.read_text()), 0)  # still running
+        assert _lock_is_free(tmp_path / "slot.lock")
+        assert _lock_is_free(w["autonomous_lock"])
+    finally:
+        # Must not hide the real failure when the step never got this far.
+        with contextlib.suppress(FileNotFoundError, ProcessLookupError):
+            os.kill(int(pid_file.read_text()), signal.SIGKILL)
