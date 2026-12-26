@@ -8,6 +8,7 @@ from __future__ import annotations
 
 import os
 import re
+import shutil
 import subprocess
 from pathlib import Path
 
@@ -68,12 +69,16 @@ def _fork_env(tmp_path: Path) -> dict[str, str]:
 
 
 def _fork(
-    tmp_path: Path, env: dict[str, str], target: str, name: str | None = None
+    tmp_path: Path,
+    env: dict[str, str],
+    target: str,
+    name: str | None = None,
+    fork: Path = FORK,
 ) -> subprocess.CompletedProcess[str]:
     work = tmp_path / "work"
     work.mkdir(exist_ok=True)
     return subprocess.run(
-        ["bash", str(FORK), target, *([name] if name is not None else [])],
+        ["bash", str(fork), target, *([name] if name is not None else [])],
         cwd=work,
         env=env,
         capture_output=True,
@@ -131,6 +136,31 @@ def test_fork_gets_every_lesson_of_the_template(tmp_path: Path) -> None:
         for link in re.findall(r"\]\((?![a-z]+:|[#/])([^)#\s]+)", lesson.read_text()):
             linked = lesson.parent / link
             assert linked.is_symlink() or linked.exists(), f"{path} links to {link}"
+
+
+@pytest.mark.parametrize("has_git", [True, False], ids=["checkout", "archive"])
+def test_untracked_files_do_not_reach_the_fork(tmp_path: Path, has_git: bool) -> None:
+    """Drafts in the template checkout were copied and committed in new agents."""
+    env = _fork_env(tmp_path)
+    template = tmp_path / "template"
+    _git("clone", "-q", str(TEMPLATE), str(template), cwd=tmp_path, env=env)
+    shutil.copy(FORK, template / "scripts" / "fork.sh")
+    if not has_git:
+        # Unpacked inside some other repo, which tracks none of it.
+        shutil.rmtree(template / ".git")
+        _git("init", "-q", cwd=tmp_path, env=env)
+    drafts = ["lessons/tools/draft.md", "scripts/old/try me.sh"]
+    for draft in drafts:
+        (template / draft).parent.mkdir(exist_ok=True)
+        (template / draft).write_text("draft\n")
+    result = _fork(tmp_path, env, "./rover", "Rover", template / "scripts" / "fork.sh")
+    assert result.returncode == 0, result.stdout + result.stderr
+    target = tmp_path / "work" / "rover"
+    assert (target / "lessons/tools/shell-heredoc.md").exists()
+    assert (target / "scripts/setup-memory.sh").exists()
+    for draft in drafts:
+        assert (target / draft).exists() is not has_git
+        assert (f"git does not track it: {draft}" in result.stdout) is has_git
 
 
 def test_gptme_agent_command_keeps_its_name(tmp_path: Path) -> None:
