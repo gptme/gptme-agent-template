@@ -97,6 +97,23 @@ def _run_tty(
         os.close(slave_fd)
 
 
+def _git_env(tmp_path: Path) -> dict[str, str]:
+    """A git environment that cannot reach the developer's repo or config.
+
+    Built from scratch, so an exported GIT_DIR or GIT_WORK_TREE (a git hook, a
+    worktree wrapper) cannot point the test's git setup at the outer repo.
+    """
+    return {
+        "PATH": "/usr/bin:/bin",
+        "HOME": str(tmp_path),
+        "GIT_CONFIG_NOSYSTEM": "1",
+        "GIT_AUTHOR_NAME": "T",
+        "GIT_AUTHOR_EMAIL": "t@example.com",
+        "GIT_COMMITTER_NAME": "T",
+        "GIT_COMMITTER_EMAIL": "t@example.com",
+    }
+
+
 def _write_session_gate(tmp_path: Path, exit_code: int) -> None:
     gate = (
         tmp_path
@@ -349,7 +366,9 @@ def test_no_pull_without_an_upstream(tmp_path: Path) -> None:
     """A workspace fresh from `gptme-agent create` has no remote."""
     marker = _setup_workspace(tmp_path)
     (tmp_path / "bin" / "git").unlink()  # this test needs real git
-    subprocess.run(["git", "init", "-q", str(tmp_path)], check=True)
+    subprocess.run(
+        ["git", "init", "-q", str(tmp_path)], env=_git_env(tmp_path), check=True
+    )
 
     result = _run(tmp_path, {"FORCE_SESSION": "1"})
 
@@ -364,7 +383,10 @@ def test_remote_without_an_upstream_warns(tmp_path: Path) -> None:
     """`git push origin master` without -u leaves a remote but no upstream."""
     _setup_workspace(tmp_path)
     (tmp_path / "bin" / "git").unlink()  # this test needs real git
-    subprocess.run(["git", "init", "-q", "-b", "master", str(tmp_path)], check=True)
+    genv = _git_env(tmp_path)
+    subprocess.run(
+        ["git", "init", "-q", "-b", "master", str(tmp_path)], env=genv, check=True
+    )
     subprocess.run(
         [
             "git",
@@ -375,6 +397,7 @@ def test_remote_without_an_upstream_warns(tmp_path: Path) -> None:
             "origin",
             str(tmp_path / "nowhere.git"),
         ],
+        env=genv,
         check=True,
     )
 
@@ -390,15 +413,7 @@ def test_pull_conflict_does_not_leave_unmerged_files(tmp_path: Path) -> None:
     unmerged files behind for every later pull and commit to trip on."""
     _setup_workspace(tmp_path)
     (tmp_path / "bin" / "git").unlink()  # this test needs real git
-    genv = {
-        "PATH": "/usr/bin:/bin",
-        "HOME": str(tmp_path),
-        "GIT_CONFIG_NOSYSTEM": "1",
-        "GIT_AUTHOR_NAME": "T",
-        "GIT_AUTHOR_EMAIL": "t@example.com",
-        "GIT_COMMITTER_NAME": "T",
-        "GIT_COMMITTER_EMAIL": "t@example.com",
-    }
+    genv = _git_env(tmp_path)
 
     def git(*args: str, cwd: Path = tmp_path) -> None:
         subprocess.run(
@@ -460,15 +475,7 @@ def test_existing_git_operation_stops_before_agent(
     """Even with all conflicts staged, leave the operator's operation alone."""
     marker = _setup_workspace(tmp_path)
     (tmp_path / "bin" / "git").unlink()
-    env = {
-        "PATH": "/usr/bin:/bin",
-        "HOME": str(tmp_path),
-        "GIT_CONFIG_NOSYSTEM": "1",
-        "GIT_AUTHOR_NAME": "T",
-        "GIT_AUTHOR_EMAIL": "t@example.com",
-        "GIT_COMMITTER_NAME": "T",
-        "GIT_COMMITTER_EMAIL": "t@example.com",
-    }
+    env = _git_env(tmp_path)
 
     def git(*args: str, check: bool = True) -> subprocess.CompletedProcess[str]:
         return subprocess.run(
