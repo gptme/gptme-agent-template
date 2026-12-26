@@ -37,6 +37,12 @@ do not add notes or footers between entries or after the last one.
 
 ## Entries
 
+## 2026-12-26 - Lessons: a new agent gets all of the template's lessons
+
+- **Action:** optional
+- **Source:** the fix for #202
+- **Do:** Forks got only `shell-heredoc.md` of the lessons in `lessons/tools/`. Copy the ones you are missing from the template and keep your own versions of any you changed. They cover shell, `curl` and `gh` traps, truncated output, and tools missing in a worktree.
+
 ## 2026-12-25 - Template repairs arrive with one command
 
 - **Action:** recommended
