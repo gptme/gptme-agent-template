@@ -68,12 +68,16 @@ def _fork_env(tmp_path: Path) -> dict[str, str]:
 
 
 def _fork(
-    tmp_path: Path, env: dict[str, str], target: str, name: str | None = None
+    tmp_path: Path,
+    env: dict[str, str],
+    target: str,
+    name: str | None = None,
+    *options: str,
 ) -> subprocess.CompletedProcess[str]:
     work = tmp_path / "work"
     work.mkdir(exist_ok=True)
     return subprocess.run(
-        ["bash", str(FORK), target, *([name] if name is not None else [])],
+        ["bash", str(FORK), *options, target, *([name] if name is not None else [])],
         cwd=work,
         env=env,
         capture_output=True,
@@ -181,6 +185,28 @@ def test_fork_gptodo_ignores_callers_tasks_dir(tmp_path: Path) -> None:
     result = _fork(tmp_path, env, "./rover", "Rover")
     assert result.returncode == 0, result.stdout + result.stderr
     assert Path(seen.read_text()).resolve() == (tmp_path / "work/rover/tasks").resolve()
+
+
+@pytest.mark.parametrize(
+    ("options", "included"),
+    [
+        ((), True),
+        (("--without-autonomous",), False),
+        (("--minimal",), False),
+        (("--minimal", "--with-autonomous"), True),
+    ],
+)
+def test_tools_link_matches_agent_msg_docs(
+    tmp_path: Path, options: tuple[str, ...], included: bool
+) -> None:
+    env = _fork_env(tmp_path)
+    result = _fork(tmp_path, env, "./rover", "Rover", "--no-dotfiles", *options)
+    assert result.returncode == 0, result.stdout + result.stderr
+
+    target = tmp_path / "work" / "rover"
+    docs_path = "scripts/runs/agent-msg/README.md"
+    assert (target / docs_path).is_file() == included
+    assert (f"]({docs_path})" in (target / "TOOLS.md").read_text()) == included
 
 
 def test_fork_links_every_contrib_hook(tmp_path: Path) -> None:
