@@ -853,3 +853,25 @@ def test_stop_during_the_push_keeps_a_finished_session_counted(tmp_path: Path) -
     assert code == -signal.SIGTERM, output
     state = tmp_path / "state" / "session-gate.json"
     assert state.exists() and "today" in state.read_text(), output
+
+
+def test_requested_run_skips_both_gates_once(tmp_path: Path) -> None:
+    """`gptme-agent run` leaves state/run-requested: that run starts although the
+    gates say no, and the scheduled one after it is held back again."""
+    _setup_workspace(tmp_path)
+    contrib = tmp_path / "gptme-contrib" / "scripts"
+    (contrib / "quota-gate.sh").write_text("quota_gate_check() { return 1; }\n")
+    (contrib / "runs" / "autonomous" / "session-gate.py").write_text(
+        "import sys; sys.exit(0)\n"
+    )
+    ran = tmp_path / "claude-ran"
+    (tmp_path / "bin" / "claude").write_text(f"#!/bin/bash\ntouch '{ran}'\n")
+    request = tmp_path / "state" / "run-requested"
+    request.parent.mkdir(exist_ok=True)
+    request.touch()
+    assert _run(tmp_path) == 0
+    assert ran.exists(), "the requested run did not start"
+    assert not request.exists()
+    ran.unlink()
+    assert _run(tmp_path) == 0
+    assert not ran.exists(), "a later scheduled run skipped the gates too"

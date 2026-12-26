@@ -573,3 +573,19 @@ def test_prompt_names_one_journal_layout(tmp_path: Path) -> None:
     assert "git-safe-commit journal/<today>/*.md" in prompt
     assert f"{tmp_path}/journal/YYYY-MM-DD/topic.md" in prompt
     assert not re.search(r"journal/(YYYY-MM-DD|\d{4}-\d\d-\d\d)-", prompt)
+
+
+def test_requested_run_skips_the_gate_once(tmp_path: Path) -> None:
+    """`gptme-agent run` leaves state/run-requested: that run starts although
+    nothing is new, and the scheduled one after it is held back again."""
+    marker = _setup_workspace(tmp_path)
+    _write_session_gate(tmp_path, 0)
+    request = tmp_path / "state" / "run-requested"
+    request.parent.mkdir()
+    request.touch()
+    assert _run(tmp_path).returncode == 0
+    assert marker.exists(), "the requested run did not start"
+    assert not request.exists()
+    marker.unlink()
+    assert _run(tmp_path).returncode == 0
+    assert not marker.exists(), "a later scheduled run skipped the gate too"

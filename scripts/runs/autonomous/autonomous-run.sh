@@ -24,6 +24,15 @@ REPO_NAME="your-agent-workspace"  # Replace with your workspace repo name
 SCRIPT_TIMEOUT=3000  # 50 minutes in seconds (allows hourly scheduling with buffer)
 # ========================================
 
+# `gptme-agent run` leaves this file: somebody asked for this run, so it is not a
+# quiet scheduled one. Take it first thing (gptme waits only seconds for that) and
+# only once, or every later run would skip the gates too.
+if [ -e "$WORKSPACE/state/run-requested" ]; then
+    rm -f "$WORKSPACE/state/run-requested"
+    echo "Run requested with gptme-agent run"
+    FORCE_SESSION=1
+fi
+
 # A systemd service does not read ~/.profile, so its PATH lacks the directory
 # where pipx and uv put gptme.
 export PATH="$PATH:$HOME/.local/bin"
@@ -105,8 +114,8 @@ fi
 # degrades gracefully when absent: a fresh fork with no contrib checkout still
 # runs. Quota gate is intentionally not wired here — it is a Claude-subscription
 # check, and this gptme runner is the failover when that subscription is exhausted.
-# Bypass: FORCE_SESSION=1, or a TTY stdin (direct manual run). Scheduled
-# systemd/cron invocations have no TTY and still go through the gate.
+# Bypass: FORCE_SESSION=1, `gptme-agent run`, or a TTY stdin (direct manual run).
+# Scheduled systemd/cron invocations have no TTY and still go through the gate.
 CONTRIB_DIR="$WORKSPACE/gptme-contrib/scripts"
 
 # The session gate notes a run as done before the session starts. If anything
