@@ -8,6 +8,7 @@ on disk, with one more commit standing in for later repairs; gptme-contrib is th
 
 from __future__ import annotations
 
+import re
 import shutil
 import subprocess
 from pathlib import Path
@@ -154,6 +155,20 @@ def test_refuses_a_dirty_checkout_and_asks_older_agents(tmp_path: Path) -> None:
     old = _update(agent, tpl, env)
     assert old.returncode == 1, old.stdout + old.stderr
     assert "pass --from" in old.stderr
+
+
+def test_an_agent_made_from_a_copy_of_the_template_is_told_what_to_pass(
+    tmp_path: Path,
+) -> None:
+    """GitHub's "Use this template" starts a history the template does not have."""
+    env, tpl, agent = _setup(tmp_path)
+    origin = agent / ".template-origin"
+    origin.write_text(re.sub("revision=.*", "revision=" + "1" * 40, origin.read_text()))
+    _git("commit", "-qam", "made from a copy", cwd=agent, env=env)
+    result = _update(agent, tpl, env)
+    assert result.returncode == 1, result.stdout + result.stderr
+    first = _git("log", "--max-parents=0", "--format=%cs", cwd=agent, env=env).strip()
+    assert f"--from {first}" in result.stderr
 
 
 def test_binary_overlap_keeps_the_owners_file(tmp_path: Path) -> None:

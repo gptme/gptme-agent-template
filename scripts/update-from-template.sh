@@ -125,13 +125,13 @@ NEW_REV=""
 NEW_REV="$(resolve_rev "$TO")" || true
 # A revision the owner gave may be older than the agent; a recorded one is exact.
 FROM_GIVEN=true
+FIRST="$(git log --max-parents=0 --format=%cs HEAD | tail -1)"  # not head: SIGPIPE under pipefail
 if [ -z "$FROM" ]; then
     FROM="$(origin_get revision)"
     if [ -n "$FROM" ]; then FROM_GIVEN=false; fi
 fi
 if [ -z "$FROM" ]; then
     # Agents made before .template-origin existed: ask from which month.
-    FIRST="$(git log --max-parents=0 --format=%cs HEAD | tail -1)"  # not head: SIGPIPE under pipefail
     GUESS="${FIRST%-*}"
     if [ -t 0 ]; then
         echo "This agent does not say which template revision it was made from."
@@ -146,6 +146,10 @@ fi
 OLD_REV="$(resolve_rev "$FROM")" || true
 if [ -z "$OLD_REV" ]; then
     echo "Error: the template has no revision '$FROM'; its history starts $(tgit log --max-parents=0 --format='%cs (%h)' HEAD | tail -1)" >&2
+    if ! $FROM_GIVEN; then
+        # Forked from a copy with a history of its own ("Use this template").
+        echo "$ORIGIN_FILE names it, so the agent was made from a copy of the template. Pass --from with the day it was made (its first commit: --from $FIRST)." >&2
+    fi
     exit 1
 fi
 if [ -z "$NEW_REV" ]; then
