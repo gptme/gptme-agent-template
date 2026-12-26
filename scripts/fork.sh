@@ -190,6 +190,19 @@ mkdir -p "${TARGET_DIR}"/{journal,tasks/templates,knowledge,lessons,scripts,memo
 # Copy core files and directories
 echo "Copying core files..."
 
+# A directory is copied from disk, so it can hold files that are not part of the
+# template: drafts, editor backups, local settings. The new agent would commit them.
+# In an unpacked archive git tracks nothing (not even this script), so keep all.
+function drop_untracked() {
+    git -C "$SOURCE_DIR" ls-files --error-unmatch scripts/fork.sh >/dev/null 2>&1 || return 0
+    git -C "$SOURCE_DIR" ls-files -z --others -- "$1" | while IFS= read -r -d '' file; do
+        rm -rf "${TARGET_DIR:?}/$file"
+    done
+    # Name the drafts, not the ignored files (caches, local settings).
+    git -C "$SOURCE_DIR" ls-files --others --exclude-standard -- "$1" |
+        sed 's/^/  Not copied, git does not track it: /'
+}
+
 function copy_file() {
     local src="${SOURCE_DIR}/$1"
     local dst="${TARGET_DIR}/$1"
@@ -198,6 +211,7 @@ function copy_file() {
     if [ -d "$src" ]; then
         mkdir -p "$dst"
         cp -r "$src/"* "$dst/"
+        drop_untracked "$1"
     else
         # Ensure parent directory exists for files
         mkdir -p "$(dirname "$dst")"
