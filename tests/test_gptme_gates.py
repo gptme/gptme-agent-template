@@ -409,6 +409,7 @@ def test_detached_head_is_named_and_not_pulled(tmp_path: Path) -> None:
 
     assert result.returncode == 0, result.stdout + result.stderr
     assert "WARNING: the workspace is not on a branch" in result.stdout
+    assert "git branch NAME" in result.stdout
     assert "git branch -u" not in result.stdout
     assert "invalid key" not in result.stdout + result.stderr
     assert marker.exists()
