@@ -89,6 +89,9 @@ acquire_lock() {
         log "ERROR: flock is required (util-linux); install it and check the service PATH"
         exit 1
     fi
+    # Steps below that may leave a background process behind (a tmux server, a
+    # fetch, git's own gc) are started with fd 8 closed: such a process would
+    # hold the lock as long as it lives and block every later run.
     exec 8>>"$LOCKFILE"
     local pid rc=0
     flock -n -E 75 8 || rc=$?
@@ -136,7 +139,7 @@ stop_run() {
     # with $? = 0, so it takes the status from STOP_STATUS.
     STOP_STATUS=$((128 + $2))
     # An unfinished rebase would make every later run refuse to start.
-    [ "$PULLING" = 0 ] || git rebase --abort 2>/dev/null || true
+    [ "$PULLING" = 0 ] || git rebase --abort 2>/dev/null 8>&- || true
     log "Stopped by SIG$1 before the session started"
     trap - "$1"
     kill -s "$1" $$
@@ -194,7 +197,7 @@ if [ "${FORCE_SESSION:-0}" != "1" ]; then
         export QUOTA_GATE_LOG_PREFIX="[${AGENT_NAME,,}-autonomous]"
         # shellcheck source=/dev/null
         source "$QUOTA_GATE_SCRIPT"
-        if ! quota_gate_check --model "$MODEL"; then
+        if ! quota_gate_check --model "$MODEL" 8>&-; then
             log "Quota gate blocked session — exiting cleanly"
             exit 0
         fi
@@ -209,7 +212,7 @@ if [ "${FORCE_SESSION:-0}" != "1" ]; then
     if [ -f "$SESSION_GATE_SCRIPT" ]; then
         GATE_RC=0
         GATE_COUNTED=1  # before the gate runs, so a stop right after it is undone too
-        python3 "$SESSION_GATE_SCRIPT" --workspace "$WORKSPACE" || GATE_RC=$?
+        python3 "$SESSION_GATE_SCRIPT" --workspace "$WORKSPACE" 8>&- || GATE_RC=$?
         case "$GATE_RC" in
             0) log "Session gate: no trigger — exiting cleanly"; exit 0 ;;
             2) log "Session gate errored (rc=2) — failing open, running anyway" ;;
@@ -249,12 +252,12 @@ elif ! has_upstream; then
 else
     log "Pulling latest changes..."
     PULLING=1
-    git pull --rebase --autostash 2>&1 || {
+    git pull --rebase --autostash 2>&1 8>&- || {
         log "WARN: git pull failed, continuing with local state"
         # A conflicting rebase would leave the repo mid-rebase with conflict
         # markers, so every later pull and commit fails. Abort it (this also
         # restores the autostash) and keep the pre-pull state.
-        git rebase --abort 2>/dev/null || true
+        git rebase --abort 2>/dev/null 8>&- || true
     }
     PULLING=0
 fi
@@ -270,7 +273,7 @@ SYSPROMPT_FILE=$(mktemp "/tmp/${AGENT_NAME,,}-sysprompt-XXXXXX")
 trap 'uncount_failed_run "${STOP_STATUS:-$?}"; release_lock; rm -f "$SYSPROMPT_FILE"' EXIT
 
 log "Building system prompt from gptme.toml..."
-"$WORKSPACE/scripts/build-system-prompt.sh" > "$SYSPROMPT_FILE"
+"$WORKSPACE/scripts/build-system-prompt.sh" > "$SYSPROMPT_FILE" 8>&-
 
 SYSPROMPT_SIZE=$(wc -c < "$SYSPROMPT_FILE")
 log "System prompt: $SYSPROMPT_SIZE bytes"
@@ -450,7 +453,7 @@ elif [ $EXIT_CODE -ne 0 ]; then
 fi
 
 # Safety net: push any uncommitted work
-git push origin master 2>/dev/null || true
+git push origin master 2>/dev/null 8>&- || true
 
 log "=== $AGENT_NAME autonomous run finished (exit: $EXIT_CODE) ==="
 if [ -n "$SESSION_STOP" ]; then

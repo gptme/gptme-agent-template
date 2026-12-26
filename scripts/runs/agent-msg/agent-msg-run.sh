@@ -52,6 +52,9 @@ if ! command -v flock >/dev/null 2>&1; then
     log "ERROR: flock is required (util-linux); install it and check the service PATH"
     exit 1
 fi
+# Helpers that may leave a background process behind (a tmux server, a fetch) are
+# started with the lock fds closed: such a process would hold the slot as long as
+# it lives. systemd ends it with the unit; a run by hand does not.
 exec 9>"$LOCKFILE"
 SLOT_RC=0
 flock -n -E 75 9 || SLOT_RC=$?
@@ -66,7 +69,7 @@ fi
 # --- Discovery -------------------------------------------------------------
 # `pending` applies messages/no-reply-subject-patterns and the reply window, so
 # this script and an interactive session agree on what is owed.
-PENDING_OUT="$(AGENT_NAME="$AGENT_NAME" "$GPTMAIL_BIN" agent pending 2>&1)" || {
+PENDING_OUT="$(AGENT_NAME="$AGENT_NAME" "$GPTMAIL_BIN" agent pending 2>&1 9>&-)" || {
     log "ERROR: '$GPTMAIL_BIN agent pending' failed: $PENDING_OUT"
     exit 1
 }
@@ -180,7 +183,7 @@ if [ -f "$QUOTA_GATE_SCRIPT" ]; then
     export QUOTA_GATE_LOG_PREFIX="[${NAME_LC}-agent-msg]"
     # shellcheck source=/dev/null
     source "$QUOTA_GATE_SCRIPT"
-    if ! quota_gate_check --model "$MODEL"; then
+    if ! quota_gate_check --model "$MODEL" 9>&-; then
         log "quota gate blocked: ${#DISPATCH[@]} message(s) stay pending; the retry timer will re-check"
         exit 0
     fi
@@ -256,7 +259,7 @@ if [ "$SINGLE_LANE" = "1" ]; then
 fi
 
 SYSPROMPT_FILE="$(mktemp "/tmp/${NAME_LC}-agent-msg-sysprompt-XXXXXX")"
-if ! "$WORKSPACE/scripts/build-system-prompt.sh" >"$SYSPROMPT_FILE"; then
+if ! "$WORKSPACE/scripts/build-system-prompt.sh" >"$SYSPROMPT_FILE" 8>&- 9>&-; then
     log "ERROR: build-system-prompt.sh failed; no session launched and attempt counters unchanged"
     exit 1
 fi

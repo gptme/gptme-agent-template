@@ -8,6 +8,7 @@ in a temporary workspace.
 
 from __future__ import annotations
 
+import contextlib
 import hashlib
 import json
 import os
@@ -880,3 +881,70 @@ def test_requested_run_skips_the_gates_once(
     ran.unlink()
     assert _run(tmp_path) == 0
     assert not ran.exists(), "a later scheduled run skipped the gate too"
+
+
+@pytest.mark.parametrize(
+    "step", ["quota-gate", "session-gate", "pull", "prompt", "push", "rebase-abort"]
+)
+def test_background_process_of_a_step_does_not_keep_the_lock(
+    tmp_path: Path, step: str
+) -> None:
+    """A tmux server from the quota check would block every later run."""
+    _setup_workspace(tmp_path)
+    pid_file = tmp_path / "background.pid"
+    leave = f'sleep 60 >/dev/null 2>&1 &\necho $! > "{pid_file}"\n'
+    contrib = tmp_path / "gptme-contrib" / "scripts"
+    if step == "quota-gate":
+        (contrib / "quota-gate.sh").write_text(f"quota_gate_check() {{\n{leave}}}\n")
+    elif step == "session-gate":
+        (contrib / "runs" / "autonomous" / "session-gate.py").write_text(
+            "import os, sys\n" f"os.system({leave!r})\n" "sys.exit(1)\n"
+        )
+    elif step in ("pull", "push", "rebase-abort"):
+        command = {
+            "pull": "pull --rebase --autostash",
+            "push": "push origin master",
+            "rebase-abort": "rebase --abort",
+        }[step]
+        (tmp_path / "bin" / "git").write_text(
+            "#!/bin/bash\n"
+            + ('[ "$1" != pull ] || exit 1\n' if step == "rebase-abort" else "")
+            + f'if [ "$*" = "{command}" ]; then\n{leave}fi\nexit 0\n'
+        )
+    else:
+        prompt = tmp_path / "scripts" / "build-system-prompt.sh"
+        prompt.write_text(prompt.read_text() + leave)
+    try:
+        assert _run(tmp_path) == 0
+        os.kill(int(pid_file.read_text()), 0)  # still running
+        lock = str(_lockfile(tmp_path))
+        assert subprocess.run(["flock", "-n", lock, "true"]).returncode == 0
+    finally:
+        # Must not hide the real failure when the step never got this far.
+        with contextlib.suppress(FileNotFoundError, ProcessLookupError):
+            os.kill(int(pid_file.read_text()), signal.SIGKILL)
+
+
+def test_background_process_of_stop_cleanup_does_not_keep_the_lock(
+    tmp_path: Path,
+) -> None:
+    """The signal handler's rebase abort can run hooks that outlive the runner."""
+    _setup_workspace(tmp_path)
+    ready = tmp_path / "ready"
+    pid_file = tmp_path / "background.pid"
+    (tmp_path / "bin" / "git").write_text(
+        "#!/bin/bash\n"
+        f'[ "$1" != pull ] || {{ touch "{ready}"; sleep 5; }}\n'
+        'if [ "$*" = "rebase --abort" ]; then\n'
+        f'sleep 60 >/dev/null 2>&1 &\necho $! > "{pid_file}"\n'
+        "fi\nexit 0\n"
+    )
+    try:
+        code, output = _stop_run_when(tmp_path, ready, signal.SIGTERM)
+        assert code == -signal.SIGTERM, output
+        os.kill(int(pid_file.read_text()), 0)
+        lock = str(_lockfile(tmp_path))
+        assert subprocess.run(["flock", "-n", lock, "true"]).returncode == 0
+    finally:
+        with contextlib.suppress(FileNotFoundError, ProcessLookupError):
+            os.kill(int(pid_file.read_text()), signal.SIGKILL)

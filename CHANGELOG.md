@@ -37,6 +37,12 @@ do not add notes or footers between entries or after the last one.
 
 ## Entries
 
+## 2026-12-26 - Runners: a leftover helper process no longer keeps the run lock
+
+- **Action:** recommended
+- **Source:** the PR that adds this entry (lock fds, #119)
+- **Do:** Copy `scripts/runs/autonomous/autonomous-run-cc.sh` and, if you use event-driven inbox pickup, `scripts/runs/agent-msg/agent-msg-run.sh`, keeping your own configuration. Before this, a process the quota check, context script or `git pull` left behind (for example a tmux server) kept the lock when the script was started outside systemd, and later runs were refused until it ended.
+
 ## 2026-12-26 - Lessons: a new agent gets all of the template's lessons
 
 - **Action:** optional
