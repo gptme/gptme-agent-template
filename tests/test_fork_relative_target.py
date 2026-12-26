@@ -122,12 +122,13 @@ def test_fork_gets_every_lesson_of_the_template(tmp_path: Path) -> None:
         "ls-tree", "-r", "--name-only", "HEAD", "lessons", cwd=target, env=env
     )
     assert set(shipped.splitlines()) == expected
-    # Their links to each other must work in the fork too.
+    # Their relative links must work in the fork too: most of knowledge/ is not
+    # copied. A link into gptme-contrib dangles here, so a symlink is enough.
     for path in sorted(expected):
         lesson = target / path
         if lesson.is_symlink():  # into gptme-contrib, which is a stub here
             continue
-        for link in re.findall(r"\]\((\./[^)#]+)", lesson.read_text()):
+        for link in re.findall(r"\]\((?![a-z]+:|[#/])([^)#\s]+)", lesson.read_text()):
             linked = lesson.parent / link
             assert linked.is_symlink() or linked.exists(), f"{path} links to {link}"
 
