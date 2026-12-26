@@ -318,7 +318,7 @@ copy_file memory/MEMORY.md
 # Copy lessons (always included — core learning system)
 copy_file lessons/README.md
 copy_file lessons/TEMPLATE.md
-copy_file lessons/tools/shell-heredoc.md
+copy_file lessons/tools
 
 # Optional: state/queue system
 if [ "$WITH_STATE" = true ]; then

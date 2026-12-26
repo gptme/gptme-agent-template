@@ -109,6 +109,29 @@ def test_relative_target_wires_memory_bridge(tmp_path: Path) -> None:
     assert bridge.resolve() == (target / "memory").resolve()
 
 
+def test_fork_gets_every_lesson_of_the_template(tmp_path: Path) -> None:
+    """Lessons were copied by name, so one added to the template never reached a
+    new agent. A lesson that is not for forks needs its name and reason here."""
+    env = _fork_env(tmp_path)
+    result = _fork(tmp_path, env, "./rover", "Rover")
+    assert result.returncode == 0, result.stdout + result.stderr
+    target = tmp_path / "work" / "rover"
+    tracked = _git("ls-files", "lessons", cwd=TEMPLATE, env=env).splitlines()
+    expected = {path for path in tracked if path.endswith(".md")}
+    shipped = _git(
+        "ls-tree", "-r", "--name-only", "HEAD", "lessons", cwd=target, env=env
+    )
+    assert set(shipped.splitlines()) == expected
+    # Their links to each other must work in the fork too.
+    for path in sorted(expected):
+        lesson = target / path
+        if lesson.is_symlink():  # into gptme-contrib, which is a stub here
+            continue
+        for link in re.findall(r"\]\((\./[^)#]+)", lesson.read_text()):
+            linked = lesson.parent / link
+            assert linked.is_symlink() or linked.exists(), f"{path} links to {link}"
+
+
 def test_gptme_agent_command_keeps_its_name(tmp_path: Path) -> None:
     """The agent's name replaces "gptme-agent", but not where that is the CLI or
     the systemd unit it installs: "Rover install" is no command."""
