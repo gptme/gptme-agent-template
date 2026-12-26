@@ -65,7 +65,7 @@ def _workspace(tmp_path: Path, pending: list[str]) -> dict:
         k: v
         for k, v in os.environ.items()
         if k not in ("AGENT_DISPATCH_CAUSE", "INVOCATION_ID")
-        and not k.startswith("AGENT_MSG_")
+        and not k.startswith(("AGENT_MSG_", "QUOTA_GATE_"))
     }
     env.update(
         {
@@ -867,6 +867,14 @@ def test_quota_gate_uses_inbox_weekly_threshold_and_can_be_disabled(
     assert r.returncode == 0, r.stderr
     assert seen.read_text().strip() == "1.00:0.95"
     assert _launch_count(w) == 1
+
+    # A ceiling set for the gate itself is kept; the inbox's own one wins over it.
+    w["env"]["QUOTA_GATE_WEEKLY_THRESHOLD"] = "0.80"
+    assert _run(w).returncode == 0
+    assert seen.read_text().strip() == "0.80:0.95"
+    w["env"]["AGENT_MSG_QUOTA_WEEKLY_THRESHOLD"] = "0.97"
+    assert _run(w).returncode == 0
+    assert seen.read_text().strip() == "0.97:0.95"
 
     # Disabling the quota gate skips sourcing it even when it would block.
     w2 = _workspace(tmp_path / "disabled", [MSG])
