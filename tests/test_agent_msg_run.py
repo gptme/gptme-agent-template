@@ -908,6 +908,33 @@ def test_run_cmd_exit_75_busy_restores_attempts_without_backoff(
     assert not (tmp_path / "state" / "failures").exists()
 
 
+def test_run_cmd_pipeline_failure_is_not_hidden_by_a_working_tee(
+    tmp_path: Path,
+) -> None:
+    w = _workspace(tmp_path, [MSG])
+    # `launcher | tee log` as users write it: the launcher is busy (75), tee succeeds.
+    log = tmp_path / "session.log"
+    w["env"]["AGENT_MSG_RUN_CMD"] = f'(echo launching; exit 75) | tee "{log}"'
+    r = _run(w)
+    assert r.returncode == 0, r.stderr
+    assert "runner reported busy (exit 75)" in r.stdout
+    assert not (tmp_path / "state" / "attempts" / MSG).exists()
+    assert not (tmp_path / "state" / "failures").exists()
+
+
+@pytest.mark.parametrize(("launcher_exit", "script_exit"), [(3, 3), (75, 0)])
+def test_run_cmd_piped_into_a_log_keeps_the_launchers_exit_code(
+    tmp_path: Path, launcher_exit: int, script_exit: int
+) -> None:
+    """`launcher | tee log` must not read as a session that ran."""
+    w = _workspace(tmp_path, [MSG])
+    w["env"]["AGENT_MSG_RUN_CMD"] = f"(exit {launcher_exit}) | cat"
+    r = _run(w)
+    assert r.returncode == script_exit, r.stdout
+    assert not (tmp_path / "state" / "attempts" / MSG).exists()
+    assert (tmp_path / "state" / "failures").exists() == (launcher_exit == 3)
+
+
 def test_quota_gate_uses_inbox_weekly_threshold_and_can_be_disabled(
     tmp_path: Path,
 ) -> None:
