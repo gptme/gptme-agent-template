@@ -362,7 +362,7 @@ if [ -n "$RUN_CMD" ]; then
     AGENT_MSG_FILES="$(printf '%s\n' "${DISPATCH[@]}")"
     export AGENT_MSG_FILES
     # shellcheck disable=SC2016  # $1 and $@ are expanded by the inner bash -c
-    timeout "$SCRIPT_TIMEOUT" bash -c 'exec 8>&- 9>&- bash -c "$1" _ "${@:2}"' _ "$RUN_CMD" "${DISPATCH[@]}" </dev/null || EXIT_CODE=$?
+    timeout "$SCRIPT_TIMEOUT" bash -c 'exec 8>&- 9>&- bash -o pipefail -c "$1" _ "${@:2}"' _ "$RUN_CMD" "${DISPATCH[@]}" </dev/null || EXIT_CODE=$?
 else
     timeout "$SCRIPT_TIMEOUT" bash -c 'exec 8>&- 9>&- "$@"' _ "$CLAUDE_BIN" -p \
         --dangerously-skip-permissions \
