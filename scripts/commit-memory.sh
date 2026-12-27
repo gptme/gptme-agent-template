@@ -86,6 +86,12 @@ while IFS= read -r -d '' entry; do
         commit_paths+=("$path")
         continue
     fi
+    # AD: staged add, then deleted on disk, never in HEAD. Skip it. git add
+    # would drop the index entry and fail the pathspec; git rm --cached would
+    # change the shared index without holding commit.lock.
+    if [[ "$code" == "AD" ]]; then
+        continue
+    fi
     add_files+=("$path")
     commit_paths+=("$path")
     # R or C in the index column means the next NUL token is the source path.

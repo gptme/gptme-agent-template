@@ -52,6 +52,9 @@ if ! command -v flock >/dev/null 2>&1; then
     log "ERROR: flock is required (util-linux); install it and check the service PATH"
     exit 1
 fi
+# Helpers that may leave a background process behind (a tmux server, a fetch) are
+# started with the lock fds closed: such a process would hold the slot as long as
+# it lives. systemd ends it with the unit; a run by hand does not.
 exec 9>"$LOCKFILE"
 SLOT_RC=0
 flock -n -E 75 9 || SLOT_RC=$?
@@ -66,7 +69,7 @@ fi
 # --- Discovery -------------------------------------------------------------
 # `pending` applies messages/no-reply-subject-patterns and the reply window, so
 # this script and an interactive session agree on what is owed.
-PENDING_OUT="$(AGENT_NAME="$AGENT_NAME" "$GPTMAIL_BIN" agent pending 2>&1)" || {
+PENDING_OUT="$(AGENT_NAME="$AGENT_NAME" "$GPTMAIL_BIN" agent pending 2>&1 9>&-)" || {
     log "ERROR: '$GPTMAIL_BIN agent pending' failed: $PENDING_OUT"
     exit 1
 }
@@ -86,12 +89,20 @@ if { [ -n "$EXPECTED" ] || [ "${#PENDING_RAW[@]}" -gt 0 ]; } && [ "${#PENDING_RA
 fi
 # Rows that pass are also name-checked: the generated shape, and a file in the
 # inbox. Anything else would reach path joins, counters and the prompt unchecked.
+# gptmail keeps Unicode letters in the sender and subject, and [A-Za-z] misses
+# them depending on the locale, so exclude what a name cannot contain instead:
+# whitespace, control characters and punctuation other than - and _. The locale
+# is pinned because under C the bytes of invisible characters pass these classes.
+is_message_name() {
+    local LC_ALL=C.UTF-8
+    [[ "$1" =~ ^[0-9]{8}-[0-9]{6}-[0-9]{6}-([^[:space:][:cntrl:][:punct:]]|[-_])+\.md$ ]]
+}
 PENDING=()
 for p in "${PENDING_RAW[@]}"; do
-    if [[ "$p" =~ ^[0-9]{8}-[0-9]{6}-[0-9]{6}-[A-Za-z0-9_-]+\.md$ ]] && [ -f "$WORKSPACE/messages/inbox/$p" ]; then
+    if is_message_name "$p" && [ -f "$WORKSPACE/messages/inbox/$p" ]; then
         PENDING+=("$p")
     else
-        log "ignoring pending row with an invalid or missing message file name"
+        log "ignoring pending row with an invalid or missing message file name: $(printf '%q' "$p")"
     fi
 done
 
@@ -180,7 +191,7 @@ if [ -f "$QUOTA_GATE_SCRIPT" ]; then
     export QUOTA_GATE_LOG_PREFIX="[${NAME_LC}-agent-msg]"
     # shellcheck source=/dev/null
     source "$QUOTA_GATE_SCRIPT"
-    if ! quota_gate_check --model "$MODEL"; then
+    if ! quota_gate_check --model "$MODEL" 9>&-; then
         log "quota gate blocked: ${#DISPATCH[@]} message(s) stay pending; the retry timer will re-check"
         exit 0
     fi
@@ -256,7 +267,7 @@ if [ "$SINGLE_LANE" = "1" ]; then
 fi
 
 SYSPROMPT_FILE="$(mktemp "/tmp/${NAME_LC}-agent-msg-sysprompt-XXXXXX")"
-if ! "$WORKSPACE/scripts/build-system-prompt.sh" >"$SYSPROMPT_FILE"; then
+if ! "$WORKSPACE/scripts/build-system-prompt.sh" >"$SYSPROMPT_FILE" 8>&- 9>&-; then
     log "ERROR: build-system-prompt.sh failed; no session launched and attempt counters unchanged"
     exit 1
 fi

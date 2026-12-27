@@ -34,6 +34,12 @@ systemctl --user enable --now agent-msg-run.path agent-msg-run.timer
 Test without systemd: `./scripts/runs/agent-msg/agent-msg-run.sh`. With nothing pending
 it logs `nothing pending` and exits without starting a model session.
 
+Adding this to an older workspace: the script needs `scripts/build-system-prompt.sh`,
+and that needs `scripts/find-agent-root.sh` next to it. Both are links into
+`gptme-contrib/scripts/context/`. If one is missing, no session ever starts and every
+retry logs `build-system-prompt.sh failed`. Run `./scripts/build-system-prompt.sh | head`
+once to check; it should print your identity files.
+
 ## Behaviour
 
 - **Debounce.** The path unit fires on the first write; `ExecStartPre=sleep 3` lets a

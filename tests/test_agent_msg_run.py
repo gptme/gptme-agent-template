@@ -5,9 +5,11 @@ gptmail, claude and build-system-prompt.sh are stubs, so no model session starts
 
 from __future__ import annotations
 
+import contextlib
 import json
 import os
 import shutil
+import signal
 import stat
 import re
 import subprocess
@@ -103,6 +105,26 @@ def test_nothing_pending_starts_no_session(tmp_path: Path) -> None:
     assert r.returncode == 0
     assert "nothing pending" in r.stdout
     assert _launch_count(w) == 0
+
+
+@pytest.mark.parametrize("locale", ["C", "C.UTF-8"])
+@pytest.mark.parametrize(
+    "name",
+    [
+        "20261117-120000-000001-erik-Återkoppling-på-PR.md",
+        "20261117-120000-000001-erik-会议时间.md",
+        "20261117-120000-000001-Jürgen-Grüße.md",
+    ],
+)
+def test_non_ascii_message_name_is_dispatched(
+    tmp_path: Path, name: str, locale: str
+) -> None:
+    # gptmail builds names with str.isalnum(), which keeps Unicode letters.
+    w = _workspace(tmp_path, [name])
+    w["env"]["LC_ALL"] = locale
+    r = _run(w)
+    assert r.returncode == 0, r.stderr
+    assert _launch_count(w) == 1, r.stdout
 
 
 def test_pending_message_launches_one_session_with_timestamps(tmp_path: Path) -> None:
@@ -748,6 +770,25 @@ def test_forged_row_naming_a_real_inbox_file_is_refused(tmp_path: Path) -> None:
     assert not (tmp_path / "state" / "attempts" / suppressed).exists()
 
 
+@pytest.mark.parametrize("locale", ["C", "C.UTF-8"])
+@pytest.mark.parametrize(
+    "name",
+    [
+        "20261117-120000-000007-erik-$(id).md",
+        "20261117-120000-000007-erik-a;b.md",
+        "20261117-120000-000007-erik-a\u202eb.md",
+    ],
+)
+def test_real_inbox_file_with_unsafe_characters_is_refused(
+    tmp_path: Path, name: str, locale: str
+) -> None:
+    w = _workspace(tmp_path, [name])
+    w["env"]["LC_ALL"] = locale
+    r = _run(w)
+    assert r.returncode == 0, r.stderr
+    assert _launch_count(w) == 0, r.stdout
+
+
 def test_pending_name_without_an_inbox_file_is_not_dispatched(tmp_path: Path) -> None:
     ghost = "20261117-120000-000009-erik-Ghost.md"
     w = _workspace(tmp_path, [MSG])
@@ -770,3 +811,39 @@ def test_non_numeric_attempt_counter_is_not_evaluated(tmp_path: Path) -> None:
     assert r.returncode == 0, r.stderr
     assert not marker.exists()
     assert _launch_count(w) == 1
+
+
+def _lock_is_free(lock: Path) -> bool:
+    return subprocess.run(["flock", "-n", str(lock), "true"]).returncode == 0
+
+
+@pytest.mark.parametrize("helper", ["gptmail", "quota-gate", "build-system-prompt"])
+def test_background_process_of_a_helper_does_not_keep_the_locks(
+    tmp_path: Path, helper: str
+) -> None:
+    """The quota check can start a tmux server and the context script a fetch."""
+    w = _workspace(tmp_path, [MSG])
+    w["env"]["AGENT_MSG_SINGLE_LANE"] = "1"
+    pid_file = tmp_path / "background.pid"
+    leave = f'sleep 60 >/dev/null 2>&1 &\necho $! > "{pid_file}"\n'
+    gate = _quota_gate(tmp_path, True)
+    w["env"]["AGENT_MSG_QUOTA_GATE_SCRIPT"] = str(gate)
+    if helper == "quota-gate":
+        gate.write_text(f"quota_gate_check() {{\n{leave}}}\n")
+    else:
+        path = (
+            Path(w["env"]["GPTMAIL_BIN"])
+            if helper == "gptmail"
+            else w["script"].parents[2] / "build-system-prompt.sh"
+        )
+        path.write_text(path.read_text() + leave)
+    try:
+        assert _run(w).returncode == 0
+        assert _launch_count(w) == 1
+        os.kill(int(pid_file.read_text()), 0)  # still running
+        assert _lock_is_free(tmp_path / "slot.lock")
+        assert _lock_is_free(w["autonomous_lock"])
+    finally:
+        # Must not hide the real failure when the step never got this far.
+        with contextlib.suppress(FileNotFoundError, ProcessLookupError):
+            os.kill(int(pid_file.read_text()), signal.SIGKILL)
