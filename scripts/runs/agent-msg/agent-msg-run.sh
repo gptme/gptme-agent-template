@@ -34,12 +34,13 @@ CLAUDE_BIN="${CLAUDE_BIN:-claude}"
 # Optional overrides for agents with custom pending filters or session launchers.
 PENDING_CMD="${AGENT_MSG_PENDING_CMD:-}"
 RUN_CMD="${AGENT_MSG_RUN_CMD:-}"
-# Separate quota ceiling for inbox runs (default 1.00 = only block at 100%
-# weekly exhaustion, not the 0.90 autonomous threshold; a ceiling already set for
-# the gate itself is kept). Set AGENT_MSG_QUOTA_GATE=0
-# to disable quota gating for inbox runs.
+# Optional separate quota ceiling for inbox runs. Unset = the gate's own default
+# (or QUOTA_GATE_WEEKLY_THRESHOLD from the service), the same as the autonomous
+# runner. Set AGENT_MSG_QUOTA_WEEKLY_THRESHOLD=1.00 to let operator mail run until
+# the weekly quota is used up. Set AGENT_MSG_QUOTA_GATE=0 to disable quota gating
+# for inbox runs.
 QUOTA_GATE_ENABLED="${AGENT_MSG_QUOTA_GATE:-1}"
-QUOTA_WEEKLY_THRESHOLD="${AGENT_MSG_QUOTA_WEEKLY_THRESHOLD:-${QUOTA_GATE_WEEKLY_THRESHOLD:-1.00}}"
+QUOTA_WEEKLY_THRESHOLD="${AGENT_MSG_QUOTA_WEEKLY_THRESHOLD:-}"
 # =======================================
 
 NAME_LC="${AGENT_NAME,,}"
@@ -211,7 +212,9 @@ elif [ -f "$QUOTA_GATE_SCRIPT" ]; then
     # Its own statement: a `VAR=x source ...` prefix lasts only for the
     # `source` in bash, so quota_gate_check would not see it.
     export QUOTA_GATE_LOG_PREFIX="[${NAME_LC}-agent-msg]"
-    export QUOTA_GATE_WEEKLY_THRESHOLD="$QUOTA_WEEKLY_THRESHOLD"
+    if [ -n "$QUOTA_WEEKLY_THRESHOLD" ]; then
+        export QUOTA_GATE_WEEKLY_THRESHOLD="$QUOTA_WEEKLY_THRESHOLD"
+    fi
     if [ -n "${AGENT_MSG_QUOTA_SESSION_THRESHOLD:-}" ]; then
         export QUOTA_GATE_SESSION_THRESHOLD="$AGENT_MSG_QUOTA_SESSION_THRESHOLD"
     fi

@@ -898,13 +898,14 @@ def test_quota_gate_uses_inbox_weekly_threshold_and_can_be_disabled(
     seen = tmp_path / "seen-threshold.txt"
     gate = tmp_path / "quota-gate.sh"
     gate.write_text(
-        f'quota_gate_check() {{ echo "$QUOTA_GATE_WEEKLY_THRESHOLD:$QUOTA_GATE_SESSION_THRESHOLD" > "{seen}"; return 0; }}\n'
+        f'quota_gate_check() {{ echo "${{QUOTA_GATE_WEEKLY_THRESHOLD:-}}:${{QUOTA_GATE_SESSION_THRESHOLD:-}}" > "{seen}"; return 0; }}\n'
     )
     w["env"]["AGENT_MSG_QUOTA_GATE_SCRIPT"] = str(gate)
     w["env"]["AGENT_MSG_QUOTA_SESSION_THRESHOLD"] = "0.95"
     r = _run(w)
     assert r.returncode == 0, r.stderr
-    assert seen.read_text().strip() == "1.00:0.95"
+    # No inbox ceiling and none for the gate: the gate keeps its own default.
+    assert seen.read_text().strip() == ":0.95"
     assert _launch_count(w) == 1
 
     # A ceiling set for the gate itself is kept; the inbox's own one wins over it.
