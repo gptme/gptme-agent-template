@@ -105,6 +105,26 @@ def test_nothing_pending_starts_no_session(tmp_path: Path) -> None:
     assert _launch_count(w) == 0
 
 
+@pytest.mark.parametrize("locale", ["C", "C.UTF-8"])
+@pytest.mark.parametrize(
+    "name",
+    [
+        "20261117-120000-000001-erik-Återkoppling-på-PR.md",
+        "20261117-120000-000001-erik-会议时间.md",
+        "20261117-120000-000001-Jürgen-Grüße.md",
+    ],
+)
+def test_non_ascii_message_name_is_dispatched(
+    tmp_path: Path, name: str, locale: str
+) -> None:
+    # gptmail builds names with str.isalnum(), which keeps Unicode letters.
+    w = _workspace(tmp_path, [name])
+    w["env"]["LC_ALL"] = locale
+    r = _run(w)
+    assert r.returncode == 0, r.stderr
+    assert _launch_count(w) == 1, r.stdout
+
+
 def test_pending_message_launches_one_session_with_timestamps(tmp_path: Path) -> None:
     w = _workspace(tmp_path, [MSG])
     before = int(time.time())
@@ -746,6 +766,25 @@ def test_forged_row_naming_a_real_inbox_file_is_refused(tmp_path: Path) -> None:
     assert r.returncode == 1, r.stderr
     assert _launch_count(w) == 0
     assert not (tmp_path / "state" / "attempts" / suppressed).exists()
+
+
+@pytest.mark.parametrize("locale", ["C", "C.UTF-8"])
+@pytest.mark.parametrize(
+    "name",
+    [
+        "20261117-120000-000007-erik-$(id).md",
+        "20261117-120000-000007-erik-a;b.md",
+        "20261117-120000-000007-erik-a\u202eb.md",
+    ],
+)
+def test_real_inbox_file_with_unsafe_characters_is_refused(
+    tmp_path: Path, name: str, locale: str
+) -> None:
+    w = _workspace(tmp_path, [name])
+    w["env"]["LC_ALL"] = locale
+    r = _run(w)
+    assert r.returncode == 0, r.stderr
+    assert _launch_count(w) == 0, r.stdout
 
 
 def test_pending_name_without_an_inbox_file_is_not_dispatched(tmp_path: Path) -> None:
