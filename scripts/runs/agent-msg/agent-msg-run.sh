@@ -82,7 +82,7 @@ if [ -n "$PENDING_CMD" ]; then
     # twice would be counted twice, so keep the first; a failed step in a pipeline
     # must not read as an empty inbox.
     PENDING_OUT="$(AGENT_NAME="$AGENT_NAME" bash -o pipefail -c "$PENDING_CMD" 2>&1 9>&-)" || {
-        log "ERROR: AGENT_MSG_PENDING_CMD failed: $PENDING_OUT"
+        log "ERROR: AGENT_MSG_PENDING_CMD failed (exit $?; it must exit 0 when nothing is pending): $PENDING_OUT"
         exit 1
     }
     mapfile -t PENDING_RAW < <(printf '%s\n' "$PENDING_OUT" | sed '/^[[:space:]]*$/d' | awk '!seen[$0]++')

@@ -81,7 +81,9 @@ once to check; it should print your identity files.
 - **Custom pending / run commands.** Agents that filter pending messages differently
   (e.g. unread-only or minimum priority) can set `AGENT_MSG_PENDING_CMD` to a shell
   command that prints one inbox filename per line; every line is still validated against
-  the inbox filename pattern and checked on disk. Agents with their own session launcher
+  the inbox filename pattern and checked on disk. It must exit 0 when nothing is pending:
+  any failure, also inside a pipeline, stops the run with an error, so write a
+  `grep` filter as `your-list | { grep PATTERN || [ $? -eq 1 ]; }` (1 = no match). Agents with their own session launcher
   can set `AGENT_MSG_RUN_CMD` to replace `claude -p` (receives the dispatched filenames
   as `"$@"`, plus `AGENT_MSG_FILES`, `AGENT_MSG_PROMPT`, `AGENT_MSG_MODEL`, and
   `AGENT_NAME` in the environment; skips `build-system-prompt.sh`). If the runner exits

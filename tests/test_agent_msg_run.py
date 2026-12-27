@@ -851,6 +851,23 @@ def test_custom_pending_cmd_that_fails_inside_a_pipeline_is_an_error(
     assert attempts.read_text() == "2\n"
 
 
+def test_custom_pending_cmd_with_a_grep_that_matches_nothing(tmp_path: Path) -> None:
+    """The README's form reads no match as an empty inbox, but a failed listing as an error."""
+    w = _workspace(tmp_path, [])
+    w["env"]["AGENT_MSG_PENDING_CMD"] = "printf '' | grep prio"
+    r = _run(w)
+    assert r.returncode == 1
+    assert "failed (exit 1; it must exit 0 when nothing is pending)" in r.stdout
+
+    w["env"]["AGENT_MSG_PENDING_CMD"] = "true | { grep prio || [ $? -eq 1 ]; }"
+    r = _run(w)
+    assert r.returncode == 0, r.stdout
+    assert "nothing pending" in r.stdout
+
+    w["env"]["AGENT_MSG_PENDING_CMD"] = "false | { grep prio || [ $? -eq 1 ]; }"
+    assert _run(w).returncode == 1
+
+
 def test_name_listed_twice_uses_up_no_attempt_when_busy(tmp_path: Path) -> None:
     w = _workspace(tmp_path, [MSG])
     w["env"]["AGENT_MSG_PENDING_CMD"] = f"echo {MSG}; echo {MSG}"
