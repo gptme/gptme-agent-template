@@ -83,8 +83,11 @@ once to check; it should print your identity files.
   command that prints one inbox filename per line; every line is still validated against
   the inbox filename pattern and checked on disk. It must exit 0 when nothing is pending:
   any failure, also inside a pipeline, stops the run with an error, so write a
-  `grep` filter as `your-list | { grep PATTERN || [ $? -eq 1 ]; }` (1 = no match). Agents with their own session launcher
-  can set `AGENT_MSG_RUN_CMD` to replace `claude -p` (receives the dispatched filenames
+  `grep` filter as `your-list | { grep PATTERN || [ $? -eq 1 ]; }` (1 = no match).
+  Don't cut file names out of the text `gptmail agent pending` prints: the sender writes
+  the subject, and a line break in it can forge a row for a message that was left out on
+  purpose. The default listing checks for that; your command has to do it itself. Agents
+  with their own session launcher can set `AGENT_MSG_RUN_CMD` to replace `claude -p` (receives the dispatched filenames
   as `"$@"`, plus `AGENT_MSG_FILES`, `AGENT_MSG_PROMPT`, `AGENT_MSG_MODEL`, and
   `AGENT_NAME` in the environment; skips `build-system-prompt.sh`). If the runner exits
   `75` ("busy"), the script restores attempt counters without recording a failure or
