@@ -37,6 +37,12 @@ do not add notes or footers between entries or after the last one.
 
 ## Entries
 
+## 2026-12-28 - systemd examples: runs start only on schedule
+
+- **Action:** recommended
+- **Source:** the PR that adds this entry (#137)
+- **Do:** If you copied the example units, look at your own. In the timers, delete `Requires=` (it started a run together with the timer, and stopping a run stopped the schedule) and set `Unit=` to your service; with only the Claude Code service installed the old timer did not start at all. In the autonomous services, delete `Restart=` and `RestartSec=` (a failed run came back every 5 minutes) and set `Type=oneshot`, without which `TimeoutStartSec` does not limit the run. Units made by `gptme-agent install` are not affected.
+
 ## 2026-12-28 - Scheduled scripts: run on a Mac, and push the current branch
 
 - **Action:** recommended

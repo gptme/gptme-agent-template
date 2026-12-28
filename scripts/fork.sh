@@ -420,7 +420,8 @@ FORK_OPTIONS=()
 (cd "${TARGET_DIR}" && git submodule update --init --recursive)
 # If the template pins gptme-contrib to a specific commit (e.g. ahead of master),
 # fetch and checkout that exact commit in the forked workspace
-CONTRIB_COMMIT=$(cd "${SOURCE_DIR}" && git ls-files -s gptme-contrib | awk '{print $2}')
+# (a template downloaded as a ZIP is not a git checkout and has no pin)
+CONTRIB_COMMIT=$( (git -C "${SOURCE_DIR}" ls-files -s gptme-contrib 2>/dev/null || true) | awk '{print $2}')
 if [ -n "${CONTRIB_COMMIT}" ]; then
     CURRENT_COMMIT=$(cd "${TARGET_DIR}/gptme-contrib" && git rev-parse HEAD)
     if [ "${CURRENT_COMMIT}" != "${CONTRIB_COMMIT}" ]; then
@@ -505,7 +506,7 @@ fi
 (cd "${TARGET_DIR}" && git commit --no-verify -m "feat: initialize ${NEW_AGENT} agent workspace")
 
 # Make the target directory relative to the current directory (prettier output)
-TARGET_DIR_RELATIVE=$(python3 -c "import os, sys; print(os.path.relpath('${TARGET_DIR}', start='$(pwd)'))")
+TARGET_DIR_RELATIVE=$(python3 -c 'import os, shlex, sys; print(shlex.quote(os.path.relpath(sys.argv[1])))' "${TARGET_DIR}")
 
 # Build success message
 EXTRAS_MSG=""
