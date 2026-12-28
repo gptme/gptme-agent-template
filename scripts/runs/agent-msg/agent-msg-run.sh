@@ -43,7 +43,9 @@ QUOTA_GATE_ENABLED="${AGENT_MSG_QUOTA_GATE:-1}"
 QUOTA_WEEKLY_THRESHOLD="${AGENT_MSG_QUOTA_WEEKLY_THRESHOLD:-}"
 # =======================================
 
-NAME_LC="${AGENT_NAME,,}"
+# shellcheck source=scripts/lib/portable.sh
+. "$WORKSPACE/scripts/lib/portable.sh"
+NAME_LC="$(lowercase "$AGENT_NAME")"
 STATE_DIR="${AGENT_MSG_STATE_DIR:-$WORKSPACE/state/agent-msg}"
 LOCKFILE="${AGENT_MSG_LOCKFILE:-/tmp/${NAME_LC}-agent-msg.lock}"
 # Single-lane mode (opt-in): share the scheduled autonomous run's lock, so a
@@ -58,16 +60,12 @@ cd "$WORKSPACE"
 mkdir -p "$STATE_DIR/attempts"
 
 # --- Single slot -----------------------------------------------------------
-if ! command -v flock >/dev/null 2>&1; then
-    log "ERROR: flock is required (util-linux); install it and check the service PATH"
-    exit 1
-fi
 # Helpers that may leave a background process behind (a tmux server, a fetch) are
 # started with the lock fds closed: such a process would hold the slot as long as
 # it lives. systemd ends it with the unit; a run by hand does not.
 exec 9>"$LOCKFILE"
 SLOT_RC=0
-flock -n -E 75 9 || SLOT_RC=$?
+lock_fd 9 || SLOT_RC=$?
 if [ "$SLOT_RC" -eq 75 ]; then
     log "slot occupied: another agent-message session is running; the retry timer will re-check"
     exit 0
@@ -77,6 +75,7 @@ elif [ "$SLOT_RC" -ne 0 ]; then
 fi
 
 # --- Discovery -------------------------------------------------------------
+PENDING_RAW=()
 if [ -n "$PENDING_CMD" ]; then
     # Custom pending command: must print one inbox filename per line. A name printed
     # twice would be counted twice, so keep the first; a failed step in a pipeline
@@ -85,7 +84,7 @@ if [ -n "$PENDING_CMD" ]; then
         log "ERROR: AGENT_MSG_PENDING_CMD failed (exit $?; it must exit 0 when nothing is pending): $PENDING_OUT"
         exit 1
     }
-    mapfile -t PENDING_RAW < <(printf '%s\n' "$PENDING_OUT" | sed '/^[[:space:]]*$/d' | awk '!seen[$0]++')
+    while IFS= read -r p; do PENDING_RAW+=("$p"); done < <(printf '%s\n' "$PENDING_OUT" | sed '/^[[:space:]]*$/d' | awk '!seen[$0]++')
 else
     # `pending` applies messages/no-reply-subject-patterns and the reply window, so
     # this script and an interactive session agree on what is owed.
@@ -94,7 +93,7 @@ else
         exit 1
     }
     # Rows look like: "  <file>.md  from <sender>: <subject>"
-    mapfile -t PENDING_RAW < <(printf '%s\n' "$PENDING_OUT" | sed -nE 's/^[[:space:]]+([^[:space:]]+\.md)[[:space:]]+from .*/\1/p')
+    while IFS= read -r p; do PENDING_RAW+=("$p"); done < <(printf '%s\n' "$PENDING_OUT" | sed -nE 's/^[[:space:]]+([^[:space:]]+\.md)[[:space:]]+from .*/\1/p')
     # A peer controls the subject, and a newline in it can forge a row. The header
     # counts the real rows, so a surplus row means the listing is forged: refuse it,
     # because a forged row can name any real inbox file, including one `pending`
@@ -104,22 +103,25 @@ else
         # Fail closed on purpose: one stuck run is cheaper than a paid, permission-skipping
         # session launched on a forged name. Name the rows so an operator can find the
         # message whose subject carries the newline and ack it by hand.
-        log "ERROR: pending lists ${#PENDING_RAW[@]} rows but its header says '${EXPECTED:-none}'; a subject may have forged rows. Not launching. Rows seen: $(printf '%q ' "${PENDING_RAW[@]}"). Find the message whose subject spans lines and ack it by hand"
+        log "ERROR: pending lists ${#PENDING_RAW[@]} rows but its header says '${EXPECTED:-none}'; a subject may have forged rows. Not launching. Rows seen: $(printf '%q ' ${PENDING_RAW[@]+"${PENDING_RAW[@]}"}). Find the message whose subject spans lines and ack it by hand"
         exit 1
     fi
 fi
 # Rows that pass are also name-checked: the generated shape, and a file in the
 # inbox. Anything else would reach path joins, counters and the prompt unchecked.
-# gptmail keeps Unicode letters in the sender and subject, and [A-Za-z] misses
-# them depending on the locale, so exclude what a name cannot contain instead:
-# whitespace, control characters and punctuation other than - and _. The locale
-# is pinned because under C the bytes of invisible characters pass these classes.
+# gptmail keeps Unicode letters in the sender and subject, so allow letters, marks
+# and digits of any script, - and _. In python3, because what [[:punct:]] matches
+# depends on the locale, and a Mac has no C.UTF-8: invisible characters would pass.
 is_message_name() {
-    local LC_ALL=C.UTF-8
-    [[ "$1" =~ ^[0-9]{8}-[0-9]{6}-[0-9]{6}-([^[:space:][:cntrl:][:punct:]]|[-_])+\.md$ ]]
+    python3 -X utf8 -c '
+import re, sys, unicodedata
+match = re.fullmatch(r"[0-9]{8}-[0-9]{6}-[0-9]{6}-(.+)\.md", sys.argv[1])
+ok = match and all(c in "-_" or unicodedata.category(c)[0] in "LMN" for c in match[1])
+sys.exit(not ok)
+' "$1"
 }
 PENDING=()
-for p in "${PENDING_RAW[@]}"; do
+for p in ${PENDING_RAW[@]+"${PENDING_RAW[@]}"}; do
     if is_message_name "$p" && [ -f "$WORKSPACE/messages/inbox/$p" ]; then
         PENDING+=("$p")
     else
@@ -133,7 +135,7 @@ done
 for f in "$STATE_DIR"/attempts/*; do
     [ -e "$f" ] || continue
     keep=0
-    for p in "${PENDING[@]}"; do [ "$(basename "$f")" = "$p" ] && keep=1; done
+    for p in ${PENDING[@]+"${PENDING[@]}"}; do [ "$(basename "$f")" = "$p" ] && keep=1; done
     [ "$keep" -eq 1 ] || rm -f "$f"
 done
 
@@ -175,7 +177,7 @@ if [ -f "$STATE_DIR/one-at-a-time" ]; then
         done
     done <"$STATE_DIR/one-at-a-time"
     if [ "${#ROUND[@]}" -eq 0 ]; then
-        mapfile -t ROUND < <(printf '%s\n' "${DISPATCH[@]}" | LC_ALL=C sort)
+        while IFS= read -r p; do ROUND+=("$p"); done < <(printf '%s\n' "${DISPATCH[@]}" | LC_ALL=C sort)
     fi
     DISPATCH=("${ROUND[0]}")
 fi
@@ -232,16 +234,16 @@ SYSPROMPT_FILE=""
 OWN_AUTONOMOUS_LOCK=0
 SESSION_RUNNING=0
 ROUND_WRITTEN=0
-# PREV remembers each pre-launch count, so a session that handled nothing can
-# put the counters back.
-declare -A PREV=()
+# PREV[i] is the pre-launch count of DISPATCH[i], so a session that handled
+# nothing can put the counters back.
+PREV=()
 restore_attempts() {
-    local p
-    for p in "${!PREV[@]}"; do
-        if [ "${PREV[$p]}" -eq 0 ]; then
-            rm -f "$STATE_DIR/attempts/$p"
+    local i
+    for ((i = 0; i < ${#PREV[@]}; i++)); do
+        if [ "${PREV[$i]}" -eq 0 ]; then
+            rm -f "$STATE_DIR/attempts/${DISPATCH[$i]}"
         else
-            echo "${PREV[$p]}" >"$STATE_DIR/attempts/$p"
+            echo "${PREV[$i]}" >"$STATE_DIR/attempts/${DISPATCH[$i]}"
         fi
     done
 }
@@ -277,7 +279,7 @@ if [ "$SINGLE_LANE" = "1" ]; then
         exit 1
     fi
     LANE_RC=0
-    flock -n -E 75 8 || LANE_RC=$?
+    lock_fd 8 || LANE_RC=$?
     if [ "$LANE_RC" -eq 75 ]; then
         log "slot occupied: a scheduled autonomous run holds the single lane; the retry timer will re-check"
         exit 0
@@ -308,25 +310,27 @@ for p in "${DISPATCH[@]}"; do
     n=0
     [ -f "$STATE_DIR/attempts/$p" ] && n="$(cat "$STATE_DIR/attempts/$p")"
     [[ "$n" =~ ^[0-9]+$ ]] || n=0
-    PREV["$p"]="$n"
+    PREV+=("$n")
     echo $((n + 1)) >"$STATE_DIR/attempts/$p"
 done
 
 if [ -f "$STATE_DIR/one-at-a-time" ]; then
-    printf '%s\n' "${ROUND[@]:1}" >"$STATE_DIR/one-at-a-time"
+    printf '%s\n' ${ROUND[@]+"${ROUND[@]:1}"} >"$STATE_DIR/one-at-a-time"
     ROUND_WRITTEN=1
 fi
 
 # --- Launch ----------------------------------------------------------------
-LAUNCHED_AT="$(date -u +%s)"
+read -r LAUNCHED_AT LAUNCHED_TS <<<"$(date -u '+%s %Y%m%dT%H%M%SZ')"
 for p in "${DISPATCH[@]}"; do
     # Message files start with YYYYMMDD-HHMMSS (UTC), the send time.
     ts="${p:0:15}"
-    send_epoch="$(date -u -d "${ts:0:8} ${ts:9:2}:${ts:11:2}:${ts:13:2}" +%s 2>/dev/null || echo "")"
+    # GNU date, then the BSD one.
+    send_epoch="$(date -u -d "${ts:0:8} ${ts:9:2}:${ts:11:2}:${ts:13:2}" +%s 2>/dev/null ||
+        date -u -j -f %Y%m%d-%H%M%S "$ts" +%s 2>/dev/null || echo "")"
     if [ -n "$send_epoch" ]; then
-        log "dispatch: msg=$p msg_ts=$ts launched_at=$(date -u -d "@$LAUNCHED_AT" +%Y%m%dT%H%M%SZ) pickup_s=$((LAUNCHED_AT - send_epoch))"
+        log "dispatch: msg=$p msg_ts=$ts launched_at=$LAUNCHED_TS pickup_s=$((LAUNCHED_AT - send_epoch))"
     else
-        log "dispatch: msg=$p msg_ts=unknown launched_at=$(date -u -d "@$LAUNCHED_AT" +%Y%m%dT%H%M%SZ)"
+        log "dispatch: msg=$p msg_ts=unknown launched_at=$LAUNCHED_TS"
     fi
 done
 
@@ -362,9 +366,9 @@ if [ -n "$RUN_CMD" ]; then
     AGENT_MSG_FILES="$(printf '%s\n' "${DISPATCH[@]}")"
     export AGENT_MSG_FILES
     # shellcheck disable=SC2016  # $1 and $@ are expanded by the inner bash -c
-    timeout "$SCRIPT_TIMEOUT" bash -c 'exec 8>&- 9>&- bash -o pipefail -c "$1" _ "${@:2}"' _ "$RUN_CMD" "${DISPATCH[@]}" </dev/null || EXIT_CODE=$?
+    run_with_timeout "$SCRIPT_TIMEOUT" bash -c 'exec 8>&- 9>&- bash -o pipefail -c "$1" _ "${@:2}"' _ "$RUN_CMD" "${DISPATCH[@]}" </dev/null || EXIT_CODE=$?
 else
-    timeout "$SCRIPT_TIMEOUT" bash -c 'exec 8>&- 9>&- "$@"' _ "$CLAUDE_BIN" -p \
+    run_with_timeout "$SCRIPT_TIMEOUT" bash -c 'exec 8>&- 9>&- "$@"' _ "$CLAUDE_BIN" -p \
         --dangerously-skip-permissions \
         --model "$MODEL" \
         --append-system-prompt-file "$SYSPROMPT_FILE" \

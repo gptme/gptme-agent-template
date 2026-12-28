@@ -38,6 +38,7 @@ from pathlib import Path
 # to contrib (to make it shareable/auto-updatable), remove it here and replace
 # it with a symlink in the template.
 AGENT_SPECIFIC_SCRIPTS = {
+    "portable.sh",  # scripts/lib: shell functions shared by the scheduled scripts
     "compare.sh",  # Benchmarking / harness comparison tool
     "install-deps.sh",  # Agent-specific dependency installer
     "migrate-journals.py",  # Journal format migration utility
