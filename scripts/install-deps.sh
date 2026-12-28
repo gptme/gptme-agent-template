@@ -26,6 +26,22 @@ echo ""
 # Track missing deps
 MISSING=()
 
+# --install looks in more directories than your shell does (see below). Tools that
+# only it can see are installed, but your shell won't find them.
+SHELL_PATH="$PATH"
+NOT_ON_PATH=()
+
+# Assigned in a subshell: bash 3.2 answers `PATH=... command -v` from its table of
+# commands that already ran.
+# shellcheck disable=SC2030,SC2031
+on_shell_path() { (PATH="$SHELL_PATH"; command -v "$1" &> /dev/null); }
+
+check_on_shell_path() {
+    on_shell_path "$1" && return 0
+    echo -e "  ${YELLOW}→ your shell doesn't find it: add $(dirname "$(command -v "$1")") to your PATH${NC}"
+    NOT_ON_PATH+=("$2")
+}
+
 # Function to check if command exists
 check_cmd() {
     local cmd=$1
@@ -36,6 +52,7 @@ check_cmd() {
         local version
         version=$("$cmd" --version 2>/dev/null | head -1 || echo "installed")
         echo -e "${GREEN}✓${NC} $name: $version"
+        check_on_shell_path "$cmd" "$name"
         return 0
     else
         echo -e "${RED}✗${NC} $name: not found"
@@ -64,6 +81,40 @@ detect_os() {
 
 OS=$(detect_os)
 
+# Debian, Fedora, Arch and Homebrew block `pip install --user` (PEP 668).
+case $OS in
+    macos) PIPX_HINT="brew install pipx" ;;
+    debian) PIPX_HINT="sudo apt install pipx" ;;
+    fedora) PIPX_HINT="sudo dnf install pipx" ;;
+    arch) PIPX_HINT="sudo pacman -S python-pipx" ;;
+    *) PIPX_HINT="python3 -m pip install --user pipx" ;;
+esac
+
+# try_install CMD HINT COMMAND...: run an install step. A step that fails, or that
+# leaves no CMD behind, is reported and the run goes on to the next one.
+try_install() {
+    local cmd=$1 hint=$2
+    shift 2
+    echo -e "${YELLOW}Installing $cmd...${NC}"
+    if "$@" && command -v "$cmd" &> /dev/null; then
+        return 0
+    fi
+    echo -e "${RED}✗${NC} could not install $cmd"
+    echo -e "  ${YELLOW}→ $hint${NC}"
+    return 1
+}
+
+if $INSTALL_MODE; then
+    # Tools installed below land here; later steps in this run need them. pip's own
+    # user directory differs on macOS (~/Library/Python/3.X/bin).
+    # shellcheck disable=SC2031  # only the subshell above has another PATH
+    PATH="$PATH:$HOME/.local/bin:$(python3 -m site --user-base 2> /dev/null || true)/bin"
+    # Where uv and pipx install to instead, when these are set.
+    PATH="$PATH${UV_INSTALL_DIR:+:$UV_INSTALL_DIR}${UV_TOOL_BIN_DIR:+:$UV_TOOL_BIN_DIR}"
+    PATH="$PATH${XDG_BIN_HOME:+:$XDG_BIN_HOME}${XDG_DATA_HOME:+:$XDG_DATA_HOME/../bin}"
+    PATH="$PATH${PIPX_BIN_DIR:+:$PIPX_BIN_DIR}"
+fi
+
 echo -e "${BLUE}Detected OS:${NC} $OS"
 echo ""
 echo -e "${BLUE}Required Dependencies:${NC}"
@@ -84,27 +135,27 @@ if check_cmd "python3" "python3" "Install Python 3.11.5+"; then
 fi
 
 # Python package managers
-if ! check_cmd "pipx" "pipx" "python3 -m pip install --user pipx"; then
-    if $INSTALL_MODE; then
-        echo -e "${YELLOW}Installing pipx...${NC}"
-        python3 -m pip install --user pipx
-        python3 -m pipx ensurepath
+if ! check_cmd "pipx" "pipx" "$PIPX_HINT"; then
+    if $INSTALL_MODE && try_install pipx "$PIPX_HINT" python3 -m pip install --user pipx; then
+        pipx ensurepath || true
     fi
 fi
 
-if ! check_cmd "uv" "uv" "curl -LsSf https://astral.sh/uv/install.sh | sh"; then
+UV_HINT="curl -LsSf https://astral.sh/uv/install.sh | sh"
+if ! check_cmd "uv" "uv" "$UV_HINT"; then
     if $INSTALL_MODE; then
-        echo -e "${YELLOW}Installing uv...${NC}"
-        curl -LsSf https://astral.sh/uv/install.sh | sh
+        try_install uv "$UV_HINT" sh -c "$UV_HINT" || true
     fi
 fi
 
 # gptme
-if ! check_cmd "gptme" "gptme" "pipx install 'gptme[server,browser,telemetry]'"; then
+GPTME_HINT="pipx install 'gptme[server,browser,telemetry]'"
+if ! check_cmd "gptme" "gptme" "$GPTME_HINT"; then
     if $INSTALL_MODE; then
-        echo -e "${YELLOW}Installing gptme...${NC}"
-        # shellcheck disable=SC2102  # brackets are pip extras, not a range
-        pipx install gptme[server,browser,telemetry]
+        # Without pipx (see above), uv installs the same package.
+        installer=(pipx install)
+        command -v pipx &> /dev/null || installer=(uv tool install)
+        try_install gptme "$GPTME_HINT" "${installer[@]}" 'gptme[server,browser,telemetry]' || true
     fi
 fi
 
@@ -116,8 +167,7 @@ if ! check_cmd "gptme-sessions" "gptme-sessions" "uv tool install ./gptme-contri
     if $INSTALL_MODE && command -v uv &> /dev/null; then
         SESSIONS_PKG="$(dirname "$0")/../gptme-contrib/packages/gptme-sessions"
         if [[ -d "$SESSIONS_PKG" ]]; then
-            echo -e "${YELLOW}Installing gptme-sessions from vendored contrib package...${NC}"
-            uv tool install "$SESSIONS_PKG"
+            try_install gptme-sessions "uv tool install $SESSIONS_PKG" uv tool install "$SESSIONS_PKG" || true
         else
             echo -e "${YELLOW}  → gptme-contrib submodule not checked out yet; install after forking${NC}"
         fi
@@ -182,19 +232,20 @@ esac
 
 # prek is a faster Rust-based drop-in for pre-commit (preferred)
 # Either prek or pre-commit satisfies this requirement; only flag MISSING if neither is available
-if command -v prek &> /dev/null; then
+if command -v prek &> /dev/null && { on_shell_path prek || ! on_shell_path pre-commit; }; then
     version=$(prek --version 2>/dev/null | head -1 || echo "installed")
     echo -e "${GREEN}✓${NC} prek: $version"
+    check_on_shell_path prek prek
 elif command -v pre-commit &> /dev/null; then
     version=$(pre-commit --version 2>/dev/null | head -1 || echo "installed")
     echo -e "${GREEN}✓${NC} pre-commit: $version (prek preferred: uv tool install prek)"
+    check_on_shell_path pre-commit pre-commit
 else
     echo -e "${RED}✗${NC} prek/pre-commit: not found"
     echo -e "  ${YELLOW}→ uv tool install prek${NC}"
     MISSING+=("prek/pre-commit")
     if $INSTALL_MODE; then
-        echo -e "${YELLOW}Installing prek (fast pre-commit runner)...${NC}"
-        uv tool install prek
+        try_install prek "uv tool install prek" uv tool install prek || true
     fi
 fi
 
@@ -236,8 +287,9 @@ echo -e "${BLUE}Memory bridge:${NC}"
 echo ""
 MEM_SETUP="$SCRIPT_DIR/setup-memory.sh"
 if [[ -f "$MEM_SETUP" ]]; then
-    # Never let a bridge hiccup abort the dependency check.
-    "$MEM_SETUP" || true
+    # Never let a bridge hiccup abort the dependency check. WORKSPACE is this
+    # checkout, whatever directory or environment the script was started from.
+    WORKSPACE="$SCRIPT_DIR/.." "$MEM_SETUP" || true
 else
     echo -e "${YELLOW}→${NC} scripts/setup-memory.sh not found — skipping memory bridge"
 fi
@@ -268,6 +320,12 @@ fi
 echo ""
 echo -e "${BLUE}==============================${NC}"
 
+if [[ ${#NOT_ON_PATH[@]} -gt 0 ]]; then
+    echo -e "${YELLOW}Installed, but not on your PATH:${NC} ${NOT_ON_PATH[*]}"
+    echo "Add the directories named above to PATH in your shell's startup file."
+    [[ ${#MISSING[@]} -gt 0 ]] || exit 1
+    echo ""
+fi
 if [[ ${#MISSING[@]} -eq 0 ]]; then
     echo -e "${GREEN}All dependencies installed!${NC}"
     echo ""
