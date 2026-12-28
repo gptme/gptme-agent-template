@@ -313,10 +313,11 @@ Adjust `SCRIPT_TIMEOUT` in the script based on your schedule:
 - Hourly runs: 3000 seconds (50 minutes)
 - Every 2 hours: 6000 seconds (100 minutes)
 
-A service made by `gptme-agent install` has a limit of its own,
-`TimeoutStartSec`. Keep it above `SCRIPT_TIMEOUT`, or systemd stops the run in
+A service made by `gptme-agent install` or copied from the examples has a limit
+of its own, `TimeoutStartSec` (3600 in the examples). Keep it above `SCRIPT_TIMEOUT`, or systemd stops the run in
 the middle. (It covers the whole run because the service is `Type=oneshot`. In a
-`Type=simple` service, like the examples to copy, it does not limit the run.)
+`Type=simple` service, like examples copied before 2026-12-28, it does not limit
+the run.)
 Set it with `systemctl --user edit` and the name of your service; a change made
 that way survives the next install:
 
