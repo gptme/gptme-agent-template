@@ -150,7 +150,7 @@ def test_untracked_files_do_not_reach_the_fork(tmp_path: Path, has_git: bool) ->
         # Unpacked inside some other repo, which tracks none of it.
         shutil.rmtree(template / ".git")
         _git("init", "-q", cwd=tmp_path, env=env)
-    drafts = ["lessons/tools/draft.md", "scripts/old/try me.sh"]
+    drafts = ["lessons/tools/draft.md", "scripts/old/try me.sh", "docs/café.md"]
     for draft in drafts:
         (template / draft).parent.mkdir(exist_ok=True)
         (template / draft).write_text("draft\n")
@@ -163,7 +163,7 @@ def test_untracked_files_do_not_reach_the_fork(tmp_path: Path, has_git: bool) ->
     assert (target / "scripts/setup-memory.sh").exists()
     for draft in drafts:
         assert (target / draft).exists() is not has_git
-        assert (f"git does not track it: {draft}" in result.stdout) is has_git
+        assert (f"git does not track it: {draft}\n" in result.stdout) is has_git
 
 
 def test_gptme_agent_command_keeps_its_name(tmp_path: Path) -> None:

@@ -199,7 +199,7 @@ function drop_untracked() {
         rm -rf "${TARGET_DIR:?}/$file"
     done
     # Name the drafts, not the ignored files (caches, local settings).
-    git -C "$SOURCE_DIR" ls-files --others --exclude-standard -- "$1" |
+    git -C "$SOURCE_DIR" -c core.quotePath=false ls-files --others --exclude-standard -- "$1" |
         sed 's/^/  Not copied, git does not track it: /'
 }
 
