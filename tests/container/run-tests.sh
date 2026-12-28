@@ -103,9 +103,10 @@ else
 fi
 
 # Test 5: "gptme-agent" is not left behind as the agent's name
-# The gptme-agent command and its units keep their name (same pattern as in fork.sh)
+# The gptme-agent command and its units keep their name (same pattern as in fork.sh),
+# and so do references to the template repository.
 log_test "gptme-agent is not left as the agent's name in forked workspace"
-leaked_refs=$(grep -rP 'gptme-agent(?!-\$| (?:create|install|uninstall|start|stop|restart|run|status|logs|list|scan|doctor)\b)' --include="*.md" --include="*.toml" . 2>/dev/null | grep -v ".git/" | grep -v "gptme-contrib/" | grep -v "knowledge/agent-forking.md" | grep -v "knowledge/forking-workspace.md" || true)
+leaked_refs=$(grep -rP '(?<!gptme/(?=gptme-agent-template))gptme-agent(?!-\$|-template#\d| (?:create|install|uninstall|start|stop|restart|run|status|logs|list|scan|doctor)\b)' --include="*.md" --include="*.toml" . 2>/dev/null | grep -v ".git/" | grep -v "gptme-contrib/" | grep -v "knowledge/agent-forking.md" | grep -v "knowledge/forking-workspace.md" || true)
 if [[ -z "$leaked_refs" ]]; then
     log_pass "No gptme-agent references leaked into forked content"
 else
