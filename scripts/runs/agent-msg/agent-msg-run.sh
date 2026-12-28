@@ -43,7 +43,7 @@ QUOTA_GATE_ENABLED="${AGENT_MSG_QUOTA_GATE:-1}"
 QUOTA_WEEKLY_THRESHOLD="${AGENT_MSG_QUOTA_WEEKLY_THRESHOLD:-}"
 # =======================================
 
-# shellcheck source=scripts/lib/portable.sh
+# shellcheck source=scripts/lib/portable.sh disable=SC1091
 . "$WORKSPACE/scripts/lib/portable.sh"
 NAME_LC="$(lowercase "$AGENT_NAME")"
 STATE_DIR="${AGENT_MSG_STATE_DIR:-$WORKSPACE/state/agent-msg}"

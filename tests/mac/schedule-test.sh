@@ -46,7 +46,8 @@ git add journal/scheduled.md && git commit -q --no-verify -m "docs: a scheduled 
 EOF
 chmod +x "$STUB"
 
-gptme-agent install --name "$NAME" --workspace "$AGENT" --schedule "*:00/1" </dev/null ||
+# install puts this shell's PATH into the job: the scripted gptme must come first.
+PATH="$(dirname "$STUB"):$PATH" gptme-agent install --name "$NAME" --workspace "$AGENT" --schedule "*:00/1" </dev/null ||
     { gptme-agent install --help; exit 1; }
 for _ in $(seq 1 100); do
     if git -C "$TMP/github.git" show main:journal/scheduled.md 2>/dev/null; then

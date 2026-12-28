@@ -138,7 +138,7 @@ case $OS in
         # Only git-safe-commit needs these two; the scheduled scripts do without.
         check_cmd "flock" "flock (for git-safe-commit)" "brew install flock" || true
         bash44=""
-        for b in bash /opt/homebrew/bin/bash /usr/local/bin/bash; do
+        for b in bash /opt/homebrew/bin/bash /usr/local/bin/bash /opt/local/bin/bash; do
             # shellcheck disable=SC2016  # expanded by the bash under test
             if command -v "$b" >/dev/null 2>&1 && "$b" -c '((BASH_VERSINFO[0] * 100 + BASH_VERSINFO[1] >= 404))' 2>/dev/null; then
                 bash44="$b"
@@ -250,8 +250,9 @@ if ! $IS_TEMPLATE && [[ -f "$SCRIPT_DIR/lib/portable.sh" ]]; then
     echo ""
     echo -e "${BLUE}Pushing to your remote:${NC}"
     echo ""
-    # shellcheck source=scripts/lib/portable.sh
+    # shellcheck source=scripts/lib/portable.sh disable=SC1091
     . "$SCRIPT_DIR/lib/portable.sh"
+    # shellcheck disable=SC2317  # called by push_branch
     log() { echo -e "${RED}✗${NC} $*"; }
     if [[ -z "$(cd "$SCRIPT_DIR" && branch_remote)" ]]; then
         echo -e "${YELLOW}→${NC} no remote: what the agent writes stays on this machine"

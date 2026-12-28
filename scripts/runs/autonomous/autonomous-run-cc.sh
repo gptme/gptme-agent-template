@@ -68,7 +68,7 @@ export GPTME_SESSIONS_DIR="$WORKSPACE/state/sessions"
 
 cd "$WORKSPACE"
 
-# shellcheck source=scripts/lib/portable.sh
+# shellcheck source=scripts/lib/portable.sh disable=SC1091
 . "$WORKSPACE/scripts/lib/portable.sh"
 NAME_LC="$(lowercase "$AGENT_NAME")"
 

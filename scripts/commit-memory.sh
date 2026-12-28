@@ -37,7 +37,7 @@ MEMORY_DIR="${MEMORY_DIR:-memory}"
 MEMORY_PATH="$REPO_ROOT/$MEMORY_DIR"
 
 cd "$REPO_ROOT"
-# shellcheck source=scripts/lib/portable.sh
+# shellcheck source=scripts/lib/portable.sh disable=SC1091
 . "$REPO_ROOT/scripts/lib/portable.sh"
 
 # take_lock FD REASON: end this sweep quietly if somebody holds the lock.

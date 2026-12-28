@@ -37,7 +37,7 @@ fi
 # where pipx and uv put gptme.
 export PATH="$PATH:$HOME/.local/bin"
 
-# shellcheck source=scripts/lib/portable.sh
+# shellcheck source=scripts/lib/portable.sh disable=SC1091
 . "$WORKSPACE/scripts/lib/portable.sh"
 
 # Function to log with timestamp
