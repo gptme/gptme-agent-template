@@ -344,3 +344,20 @@ def test_fork_from_a_template_that_is_not_a_git_checkout(tmp_path: Path) -> None
     assert result.returncode == 0, result.stdout + result.stderr
     target = tmp_path / "work" / "rover"
     assert _git("rev-list", "--count", "HEAD", cwd=target, env=env).strip() == "1"
+
+
+def test_links_to_the_template_repository_survive_the_rename(tmp_path: Path) -> None:
+    env = _fork_env(tmp_path)
+    result = _fork(tmp_path, env, "./rover", "Rover")
+    assert result.returncode == 0, result.stdout + result.stderr
+    target = tmp_path / "work" / "rover"
+    architecture = (target / "ARCHITECTURE.md").read_text()
+    assert "https://github.com/gptme/gptme-agent-template.git" in architecture
+    renamed = subprocess.run(
+        ["git", "grep", "-nE", r"gptme/Rover|Rover#[0-9]|Rover-template"],
+        cwd=target,
+        env=env,
+        capture_output=True,
+        text=True,
+    )
+    assert renamed.stdout == ""

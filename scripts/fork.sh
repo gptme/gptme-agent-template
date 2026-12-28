@@ -233,8 +233,9 @@ function copy_file() {
         # units it installs ("gptme-agent-$..."): those are not the agent's name.
         # Names go through the environment, not the perl source: spliced in,
         # "/" ended the s/// early and "@x"/"$x" interpolated as variables.
+        # gptme/<template> and <template>#123 mean the upstream repository: keep them.
         NAME_TEMPLATE="$NAME_TEMPLATE" NEW_AGENT="$NEW_AGENT" \
-            perl -i -pe 's/\Q$ENV{NAME_TEMPLATE}\E-template/$ENV{NEW_AGENT}/g; s/\Q$ENV{NAME_TEMPLATE}\E(?!-\$| (?:create|install|uninstall|start|stop|restart|run|status|logs|list|scan|doctor)\b)/$ENV{NEW_AGENT}/g' "$file"
+            perl -i -pe 's/(?<!gptme\/)\Q$ENV{NAME_TEMPLATE}\E-template(?!#\d)/$ENV{NEW_AGENT}/g; s/\Q$ENV{NAME_TEMPLATE}\E(?!-\$|-template| (?:create|install|uninstall|start|stop|restart|run|status|logs|list|scan|doctor)\b)/$ENV{NEW_AGENT}/g' "$file"
         # Collapse 3+ consecutive blank lines to 2 (cleanup after template stripping)
         perl -i -pe 'BEGIN{undef $/;} s/\n{4,}/\n\n\n/gs' "$file"
     done
