@@ -35,6 +35,8 @@ def test_runs_are_limited_and_only_start_on_schedule(name: str) -> None:
     # TimeoutStartSec only covers the whole run of a oneshot service.
     assert "Type=oneshot" in settings
     assert not [s for s in settings if s.startswith("Restart=")]
+    # Enabled, it would run at login and hold up default.target until it ends.
+    assert "[Install]" not in settings
 
 
 @pytest.mark.skipif(not shutil.which("systemd-analyze"), reason="needs systemd")

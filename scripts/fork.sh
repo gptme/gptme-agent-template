@@ -507,7 +507,7 @@ fi
 (cd "${TARGET_DIR}" && git commit --no-verify -m "feat: initialize ${NEW_AGENT} agent workspace")
 
 # Make the target directory relative to the current directory (prettier output)
-TARGET_DIR_RELATIVE=$(python3 -c 'import os, shlex, sys; print(shlex.quote(os.path.relpath(sys.argv[1])))' "${TARGET_DIR}")
+TARGET_DIR_RELATIVE=$(python3 -c 'import os, shlex, sys; print(shlex.quote(os.path.relpath(sys.argv[1], sys.argv[2])))' "${TARGET_DIR}" "$(pwd)")
 
 # Build success message
 EXTRAS_MSG=""

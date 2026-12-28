@@ -361,3 +361,20 @@ def test_links_to_the_template_repository_survive_the_rename(tmp_path: Path) -> 
         text=True,
     )
     assert renamed.stdout == ""
+
+
+def test_next_steps_work_from_a_symlinked_directory(tmp_path: Path) -> None:
+    env = _fork_env(tmp_path)
+    real = tmp_path / "data" / "deep" / "work"
+    real.mkdir(parents=True)
+    (tmp_path / "work").symlink_to(real)
+    result = subprocess.run(
+        ["bash", "-c", 'cd "$1" && exec bash "$2" "$1/rover" Rover', "_"]
+        + [str(tmp_path / "work"), str(FORK)],
+        env=env,
+        capture_output=True,
+        text=True,
+        timeout=300,
+    )
+    assert result.returncode == 0, result.stdout + result.stderr
+    assert re.search(r"^1\. cd rover$", result.stdout, re.MULTILINE), result.stdout

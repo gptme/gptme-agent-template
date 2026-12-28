@@ -20,5 +20,5 @@ Environment="PATH=/home/youruser/.nvm/versions/node/v24.13.1/bin:/usr/local/bin:
 TimeoutStartSec=3600
 MemoryMax=4G
 
-[Install]
-WantedBy=default.target
+# No [Install] section: enable the timer, not this service. An enabled service
+# would also run at every login.
