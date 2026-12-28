@@ -26,6 +26,17 @@ echo ""
 # Track missing deps
 MISSING=()
 
+# --install looks in more directories than your shell does (see below).
+SHELL_PATH="$PATH"
+
+# A tool that only --install can see is there, but your shell won't find it.
+check_on_shell_path() {
+    local cmd=$1 name=$2
+    PATH="$SHELL_PATH" command -v "$cmd" &> /dev/null && return 0
+    echo -e "  ${YELLOW}→ your shell doesn't find it: add $(dirname "$(command -v "$cmd")") to your PATH${NC}"
+    MISSING+=("$name (not on your PATH)")
+}
+
 # Function to check if command exists
 check_cmd() {
     local cmd=$1
@@ -36,6 +47,7 @@ check_cmd() {
         local version
         version=$("$cmd" --version 2>/dev/null | head -1 || echo "installed")
         echo -e "${GREEN}✓${NC} $name: $version"
+        check_on_shell_path "$cmd" "$name"
         return 0
     else
         echo -e "${RED}✗${NC} $name: not found"
@@ -217,9 +229,11 @@ esac
 if command -v prek &> /dev/null; then
     version=$(prek --version 2>/dev/null | head -1 || echo "installed")
     echo -e "${GREEN}✓${NC} prek: $version"
+    check_on_shell_path prek prek
 elif command -v pre-commit &> /dev/null; then
     version=$(pre-commit --version 2>/dev/null | head -1 || echo "installed")
     echo -e "${GREEN}✓${NC} pre-commit: $version (prek preferred: uv tool install prek)"
+    check_on_shell_path pre-commit pre-commit
 else
     echo -e "${RED}✗${NC} prek/pre-commit: not found"
     echo -e "  ${YELLOW}→ uv tool install prek${NC}"

@@ -283,6 +283,33 @@ esac
     assert "install gptme[server,browser,telemetry]" in calls
 
 
+def test_installed_tool_the_shell_does_not_find_is_told(tmp_path: Path) -> None:
+    """--install also looks in ~/.local/bin. A gptme there is not installed again,
+    but the summary must not say that all is well: `gptme` would not start."""
+    home = tmp_path / "home"
+    bindir = home / ".local" / "bin"
+    bindir.mkdir(parents=True)
+    tools = {"pipx", "uv", "gptme", "gptme-sessions", "prek"}
+    path = _path_without(tmp_path, tools)
+    for name in tools:
+        tool = bindir / name
+        tool.write_text(f'#!/bin/sh\necho "$0 $*" >> "{home}/calls"\n')
+        tool.chmod(0o755)
+    result = subprocess.run(
+        ["bash", str(_agent(tmp_path)), "--install"],
+        capture_output=True,
+        text=True,
+        env={**_ENV, "PATH": path, "HOME": str(home), "CLAUDE_HOME": str(home / "c")},
+        timeout=120,
+        check=False,
+    )
+    assert result.stdout.count(f"add {bindir} to your PATH") == len(tools)
+    assert "gptme (not on your PATH)" in result.stdout.split("Missing")[-1]
+    assert "All dependencies installed" not in result.stdout
+    calls = (home / "calls").read_text().splitlines()
+    assert not [call for call in calls if " install " in call]
+
+
 def test_memory_of_the_callers_project_is_left_alone(tmp_path: Path) -> None:
     """Started from another project, the memory bridge is still the agent's own."""
     home = tmp_path / "home"
