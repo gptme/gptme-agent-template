@@ -43,9 +43,7 @@ set -euo pipefail
 # from another project, it would otherwise move that project's memories.
 # Physical path (pwd -P): Claude Code resolves symlinks before naming its project dir.
 WORKSPACE="${WORKSPACE:-$(dirname "${BASH_SOURCE[0]}")/..}"
-WORKSPACE="$(CDPATH='' cd -- "$WORKSPACE" && pwd -P)"
 MEMORY_DIR="${MEMORY_DIR:-memory}"
-REPO_MEMORY="$WORKSPACE/$MEMORY_DIR"
 CLAUDE_HOME="${CLAUDE_HOME:-$HOME/.claude}"
 
 usage() {
@@ -73,6 +71,14 @@ case "${1:-}" in
     "") ;;
     *) echo "setup-memory: unknown argument '$1' (try --help)" >&2; exit 2 ;;
 esac
+
+# A workspace that isn't there is a mistake in the path: say so, don't create it.
+if [ ! -d "$WORKSPACE" ]; then
+    echo "setup-memory: WORKSPACE is not a directory: $WORKSPACE" >&2
+    exit 1
+fi
+WORKSPACE="$(CDPATH='' cd -- "$WORKSPACE" && pwd -P)"
+REPO_MEMORY="$WORKSPACE/$MEMORY_DIR"
 
 # Ensure the in-repo target exists with a committed stub so the bridge always has
 # a real target to point at (a fresh fork must not depend on CC having run first).

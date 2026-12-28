@@ -274,3 +274,25 @@ def test_host_without_claude_code_needs_no_python(
     )
     assert result.returncode == 0, result.stderr
     assert "pure-gptme host" in result.stdout
+
+
+def test_missing_workspace_is_named_and_not_created(tmp_path: Path) -> None:
+    claude_home = tmp_path / ".claude"
+    claude_home.mkdir()
+    workspace = tmp_path / "typo"
+    result = _run(workspace, claude_home)
+    assert result.returncode == 1
+    assert result.stderr == (
+        f"setup-memory: WORKSPACE is not a directory: {workspace}\n"
+    )
+    assert not workspace.exists()
+    shown = subprocess.run(
+        ["bash", str(SCRIPT), "--help"],
+        capture_output=True,
+        text=True,
+        env={**os.environ, "WORKSPACE": str(workspace)},
+        timeout=60,
+        check=False,
+    )
+    assert shown.returncode == 0, shown.stderr
+    assert "--check" in shown.stdout
