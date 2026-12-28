@@ -1,7 +1,10 @@
 #!/usr/bin/env python3
 """Post-session hook: record session metrics to gptme-sessions.
 
-Claude Code `Stop` hook — fires when a session ends (user exits or /stop).
+Claude Code hook with two registrations, so that each session gets one record:
+`SessionEnd --only-interactive` and `Stop --unless-interactive`. `Stop` fires after
+every answer, which gave an interactive session one record per turn. A scheduled
+run has one turn and keeps `Stop`. Without a flag every event is recorded.
 The gptme runner (autonomous-run.sh) also pipes it a synthesized Stop payload
 with `"harness": "gptme"`, since gptme has no equivalent hook.
 Reads `transcript_path` from the hook input, runs `post_session()` to extract
@@ -113,7 +116,9 @@ def _import_sessions():
         if tool_py:
             os.environ[_REEXEC_GUARD] = "1"
             log(f"re-exec into uv tool python: {tool_py}")
-            os.execv(str(tool_py), [str(tool_py), __file__])  # never returns
+            os.execv(
+                str(tool_py), [str(tool_py), __file__, *sys.argv[1:]]
+            )  # never returns
 
     return None, None
 
@@ -130,7 +135,16 @@ def main() -> None:
         sys.exit(0)
 
     event = hook_input.get("hook_event_name", "")
-    if event not in ("Stop", "StopSession"):
+    if event not in ("Stop", "StopSession", "SessionEnd"):
+        sys.exit(0)
+
+    session_type = os.environ.get("AGENT_SESSION_TYPE") or "interactive"
+    skip = (
+        "--unless-interactive"
+        if session_type == "interactive"
+        else "--only-interactive"
+    )
+    if skip in sys.argv[1:]:
         sys.exit(0)
 
     transcript_path = hook_input.get("transcript_path", "")
@@ -144,7 +158,6 @@ def main() -> None:
         log(f"no transcript at {transcript_path!r}, skipping")
         sys.exit(0)
 
-    session_type = os.environ.get("AGENT_SESSION_TYPE") or "interactive"
     recommended_category = os.environ.get("AGENT_RECOMMENDED_CATEGORY") or None
     journal_path = os.environ.get("AGENT_JOURNAL_PATH") or None
     session_label = os.environ.get("AGENT_SESSION_LABEL") or None
@@ -179,9 +192,7 @@ def main() -> None:
     try:
         store = SessionStore(SESSIONS_DIR)
 
-        # Always process — a later Stop event has the final transcript with
-        # accurate duration, outcome, and deliverables. Let the session store
-        # (or downstream dedup by session_id) handle overwriting earlier records.
+        # The store only appends: a second event for a session is a second record.
         kwargs = dict(
             store=store,
             harness=harness,

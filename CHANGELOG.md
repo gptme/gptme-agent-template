@@ -37,6 +37,12 @@ do not add notes or footers between entries or after the last one.
 
 ## Entries
 
+## 2026-12-28 - Claude Code: one session record per interactive session
+
+- **Action:** recommended
+- **Source:** the PR that adds this entry (#137)
+- **Do:** Copy `.claude/hooks/post-session.py`, and take the `Stop` and `SessionEnd` entries from `.claude/settings.json`. Before this, an interactive session wrote one record per answer, which inflated session and no-op counts. Scheduled runs are recorded as before. Older records stay as they are.
+
 ## 2026-12-28 - systemd examples: runs start only on schedule
 
 - **Action:** recommended

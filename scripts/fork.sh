@@ -271,7 +271,7 @@ copy_file WORKFLOW.md
 # AGENTS.md natively as of 2.1.277; no CLAUDE.md symlink is needed.
 copy_file AGENTS.md
 # Claude Code hook config: registers the lesson-matcher (UserPromptSubmit/PreToolUse)
-# and the post-session record writer (Stop) so a fork is observable and lesson-aware
+# and the post-session record writer (Stop, SessionEnd) so a fork is observable and lesson-aware
 # by default. .claude/hooks/match-lessons.py is a symlink into gptme-contrib; cp -r
 # preserves it. .claude/hooks/run-hook.sh is a real file that every hook command goes
 # through, so a missing hook script is skipped instead of blocking the session;
