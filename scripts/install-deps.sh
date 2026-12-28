@@ -32,7 +32,10 @@ SHELL_PATH="$PATH"
 # A tool that only --install can see is there, but your shell won't find it.
 check_on_shell_path() {
     local cmd=$1 name=$2
-    PATH="$SHELL_PATH" command -v "$cmd" &> /dev/null && return 0
+    # Assigned in a subshell: bash 3.2 answers `PATH=... command -v` from its table
+    # of commands that already ran.
+    # shellcheck disable=SC2030,SC2031
+    (PATH="$SHELL_PATH"; command -v "$cmd" &> /dev/null) && return 0
     echo -e "  ${YELLOW}→ your shell doesn't find it: add $(dirname "$(command -v "$cmd")") to your PATH${NC}"
     MISSING+=("$name (not on your PATH)")
 }
@@ -102,6 +105,7 @@ try_install() {
 if $INSTALL_MODE; then
     # Tools installed below land here; later steps in this run need them. pip's own
     # user directory differs on macOS (~/Library/Python/3.X/bin).
+    # shellcheck disable=SC2031  # only the subshell above has another PATH
     PATH="$PATH:$HOME/.local/bin:$(python3 -m site --user-base 2> /dev/null || true)/bin"
     # Where uv and pipx install to instead, when these are set.
     PATH="$PATH${UV_INSTALL_DIR:+:$UV_INSTALL_DIR}${UV_TOOL_BIN_DIR:+:$UV_TOOL_BIN_DIR}"
