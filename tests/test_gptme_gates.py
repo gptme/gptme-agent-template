@@ -25,6 +25,7 @@ RUNNER = (
     / "autonomous"
     / "autonomous-run.sh"
 )
+LIB = Path(__file__).resolve().parents[1] / "scripts" / "lib"
 HOOK = Path(__file__).resolve().parents[1] / ".claude" / "hooks" / "post-session.py"
 
 
@@ -34,6 +35,7 @@ def _setup_workspace(tmp_path: Path) -> Path:
     scripts_dir.mkdir(parents=True)
     runner = scripts_dir / "autonomous-run.sh"
     runner.write_text(RUNNER.read_text())
+    shutil.copytree(LIB, tmp_path / "scripts" / "lib")
     runner.chmod(runner.stat().st_mode | stat.S_IEXEC | stat.S_IXGRP | stat.S_IXOTH)
 
     bin_dir = tmp_path / "bin"

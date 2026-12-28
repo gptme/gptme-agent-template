@@ -13,6 +13,27 @@ COMMIT_MEMORY="$SCRIPT_DIR/commit-memory.sh"
 PASS=0
 FAIL=0
 
+# commit-memory.sh uses git-safe-commit only where flock and bash >= 4.4 exist. The
+# stubs below need neither, so stand-ins keep those tests on that route on every
+# machine. The bash one only answers the version question; the rest it passes on.
+SHIMS="$(mktemp -d)"
+trap 'rm -rf "$SHIMS"' EXIT
+if ! command -v flock >/dev/null 2>&1; then
+    printf '#!/bin/sh\nexit 0\n' >"$SHIMS/flock"
+fi
+REAL_BASH="$(command -v bash)"
+if ! "$REAL_BASH" -c '((BASH_VERSINFO[0] * 100 + BASH_VERSINFO[1] >= 404))'; then
+    cat >"$SHIMS/bash" <<SHIM
+#!/bin/sh
+case "\$2" in *BASH_VERSINFO*) exit 0 ;; esac
+exec "$REAL_BASH" "\$@"
+SHIM
+fi
+for shim in "$SHIMS"/*; do
+    [ ! -e "$shim" ] || chmod +x "$shim"
+done
+PATH="$SHIMS:$PATH"
+
 run_test() {
     local name="$1"
     local fn="$2"
@@ -39,6 +60,8 @@ setup_repo() {
     touch "$dir/memory/.keep"
     # Copy the script under test into the repo so BASH_SOURCE[0] resolves to the right root.
     cp "$COMMIT_MEMORY" "$dir/scripts/commit-memory.sh"
+    mkdir -p "$dir/scripts/lib"
+    cp "$SCRIPT_DIR/lib/portable.sh" "$dir/scripts/lib/portable.sh"
     chmod +x "$dir/scripts/commit-memory.sh"
     git -C "$dir" add .
     ALLOW_GIT_IDENTITY=1 git -C "$dir" commit -q -m "init"
@@ -76,11 +99,13 @@ while [[ $# -gt 0 ]]; do
 done
 git add -- "${files[@]}"
 ALLOW_GIT_IDENTITY=1 git commit -m "$msg" -- "${files[@]}"
+touch "$(git rev-parse --git-dir)/helper-ran"
 STUB
     chmod +x "$repo/scripts/git-safe-commit"
     echo "helper-data" >"$repo/memory/via-helper.md"
     (cd "$repo" && ALLOW_GIT_IDENTITY=1 MEMORY_DIR=memory bash scripts/commit-memory.sh) || return 1
     git -C "$repo" log --oneline --grep="periodic sweep" | grep -q . || { echo "  no sweep commit found"; return 1; }
+    [ -e "$repo/.git/helper-ran" ] || { echo "  git-safe-commit did not run"; return 1; }
     git -C "$repo" show HEAD -- memory/via-helper.md | grep -q "helper-data" || { echo "  via-helper.md not in HEAD"; return 1; }
     rm -rf "$repo"
 }
@@ -195,6 +220,8 @@ test_custom_dir_space_collision() {
     echo "inside" >"$repo/ab memory/baseline.md"
     echo "unrelated" >"$repo/memory/baseline.md"
     cp "$COMMIT_MEMORY" "$repo/scripts/commit-memory.sh"
+    mkdir -p "$repo/scripts/lib"
+    cp "$SCRIPT_DIR/lib/portable.sh" "$repo/scripts/lib/portable.sh"
     chmod +x "$repo/scripts/commit-memory.sh"
     git -C "$repo" add .
     ALLOW_GIT_IDENTITY=1 git -C "$repo" commit -q -m "init"
@@ -251,6 +278,7 @@ if [[ $commit_rc -ne 0 ]]; then
     exit "$commit_rc"
 fi
 rm -f "$index_backup"
+touch "$(git rev-parse --git-dir)/helper-ran"
 STUB
     chmod +x "$repo/scripts/git-safe-commit"
     echo "x" >"$repo/memory/a.md"
@@ -258,6 +286,7 @@ STUB
     rm "$repo/memory/a.md"
     echo "keep" >"$repo/memory/real.md"
     (cd "$repo" && ALLOW_GIT_IDENTITY=1 MEMORY_DIR=memory bash scripts/commit-memory.sh) || return 1
+    [ -e "$repo/.git/helper-ran" ] || { echo "  git-safe-commit did not run"; return 1; }
     git -C "$repo" show HEAD -- memory/real.md | grep -q "keep" || { echo "  real.md not in HEAD"; return 1; }
     status=$(git -C "$repo" status --porcelain -- memory/a.md)
     [[ "$status" == "AD memory/a.md" ]] || { echo "  memory/a.md is '$status', want AD"; return 1; }
