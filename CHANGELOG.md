@@ -37,6 +37,12 @@ do not add notes or footers between entries or after the last one.
 
 ## Entries
 
+## 2026-12-28 - Scheduled scripts: run on a Mac, and push the current branch
+
+- **Action:** recommended
+- **Source:** gptme/gptme-agent-template, "the scheduled runs work on a Mac"
+- **Do:** Copy `scripts/lib/portable.sh`, both runners, `agent-msg-run.sh`, `commit-memory.sh` and `install-deps.sh` together; keep your own `AGENT_NAME` and prompt. Needed on a Mac, and on any system whose branch is not called `master`: the Claude Code runner pushed only `master` and hid the failure. Then run `scripts/install-deps.sh`, which checks that a push works.
+
 ## 2026-12-26 - Agent messages: mail has its own quota ceiling, and your own commands fit in
 
 - **Action:** optional
@@ -60,12 +66,6 @@ do not add notes or footers between entries or after the last one.
 - **Action:** recommended
 - **Source:** gptme/gptme-contrib#3824 and this PR
 - **Do:** Add `"env": {"MATCH_LESSONS_UNKNOWN_CATEGORY": "include"}` to `.claude/settings.json`, and update `gptme-contrib` to a commit that includes gptme/gptme-contrib#3824. Without it, lessons that declare `match.session_categories` (39 of the 99 in `gptme-contrib/lessons`) never fire under Claude Code unless your runner sets a category. Skip this if your runner already sets one.
-
-## 2026-12-25 - Scheduled scripts: run on a Mac, and push the current branch
-
-- **Action:** recommended
-- **Source:** gptme/gptme-agent-template, "the scheduled runs work on a Mac"
-- **Do:** Copy `scripts/lib/portable.sh`, both runners, `agent-msg-run.sh`, `commit-memory.sh` and `install-deps.sh` together; keep your own `AGENT_NAME` and prompt. Needed on a Mac, and on any system whose branch is not called `master`: the Claude Code runner pushed only `master` and hid the failure. Then run `scripts/install-deps.sh`, which checks that a push works.
 
 ## 2026-12-24 - Git hooks: link all of gptme-contrib's hooks
 
