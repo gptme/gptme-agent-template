@@ -26,18 +26,20 @@ echo ""
 # Track missing deps
 MISSING=()
 
-# --install looks in more directories than your shell does (see below).
+# --install looks in more directories than your shell does (see below). Tools that
+# only it can see are installed, but your shell won't find them.
 SHELL_PATH="$PATH"
+NOT_ON_PATH=()
 
-# A tool that only --install can see is there, but your shell won't find it.
+# Assigned in a subshell: bash 3.2 answers `PATH=... command -v` from its table of
+# commands that already ran.
+# shellcheck disable=SC2030,SC2031
+on_shell_path() { (PATH="$SHELL_PATH"; command -v "$1" &> /dev/null); }
+
 check_on_shell_path() {
-    local cmd=$1 name=$2
-    # Assigned in a subshell: bash 3.2 answers `PATH=... command -v` from its table
-    # of commands that already ran.
-    # shellcheck disable=SC2030,SC2031
-    (PATH="$SHELL_PATH"; command -v "$cmd" &> /dev/null) && return 0
-    echo -e "  ${YELLOW}→ your shell doesn't find it: add $(dirname "$(command -v "$cmd")") to your PATH${NC}"
-    MISSING+=("$name (not on your PATH)")
+    on_shell_path "$1" && return 0
+    echo -e "  ${YELLOW}→ your shell doesn't find it: add $(dirname "$(command -v "$1")") to your PATH${NC}"
+    NOT_ON_PATH+=("$2")
 }
 
 # Function to check if command exists
@@ -230,7 +232,7 @@ esac
 
 # prek is a faster Rust-based drop-in for pre-commit (preferred)
 # Either prek or pre-commit satisfies this requirement; only flag MISSING if neither is available
-if command -v prek &> /dev/null; then
+if command -v prek &> /dev/null && { on_shell_path prek || ! on_shell_path pre-commit; }; then
     version=$(prek --version 2>/dev/null | head -1 || echo "installed")
     echo -e "${GREEN}✓${NC} prek: $version"
     check_on_shell_path prek prek
@@ -318,6 +320,12 @@ fi
 echo ""
 echo -e "${BLUE}==============================${NC}"
 
+if [[ ${#NOT_ON_PATH[@]} -gt 0 ]]; then
+    echo -e "${YELLOW}Installed, but not on your PATH:${NC} ${NOT_ON_PATH[*]}"
+    echo "Add the directories named above to PATH in your shell's startup file."
+    [[ ${#MISSING[@]} -gt 0 ]] || exit 1
+    echo ""
+fi
 if [[ ${#MISSING[@]} -eq 0 ]]; then
     echo -e "${GREEN}All dependencies installed!${NC}"
     echo ""

@@ -283,14 +283,21 @@ esac
     assert "install gptme[server,browser,telemetry]" in calls
 
 
-def test_installed_tool_the_shell_does_not_find_is_told(tmp_path: Path) -> None:
+@pytest.mark.parametrize("pre_commit_on_path", [False, True])
+def test_installed_tool_the_shell_does_not_find_is_told(
+    tmp_path: Path, pre_commit_on_path: bool
+) -> None:
     """--install also looks in ~/.local/bin. A gptme there is not installed again,
     but the summary must not say that all is well: `gptme` would not start."""
     home = tmp_path / "home"
     bindir = home / ".local" / "bin"
     bindir.mkdir(parents=True)
-    tools = {"pipx", "uv", "gptme", "gptme-sessions", "prek"}
-    path = _path_without(tmp_path, tools)
+    tools = ["pipx", "uv", "gptme", "gptme-sessions", "prek"]
+    recommended = {"tree", "jq", "gh", "shellcheck", "pre-commit"}
+    path = _path_without(tmp_path, {*tools, *recommended})
+    for name in recommended - (set() if pre_commit_on_path else {"pre-commit"}):
+        (Path(path) / name).write_text("#!/bin/sh\n")
+        (Path(path) / name).chmod(0o755)
     for name in tools:
         tool = bindir / name
         tool.write_text(f'#!/bin/sh\necho "$0 $*" >> "{home}/calls"\n')
@@ -303,9 +310,15 @@ def test_installed_tool_the_shell_does_not_find_is_told(tmp_path: Path) -> None:
         timeout=120,
         check=False,
     )
-    assert result.stdout.count(f"add {bindir} to your PATH") == len(tools)
-    assert "gptme (not on your PATH)" in result.stdout.split("Missing")[-1]
-    assert "All dependencies installed" not in result.stdout
+    # A pre-commit that the shell finds is enough: no word about prek then.
+    told = tools[:-1] if pre_commit_on_path else tools
+    assert result.stdout.count(f"add {bindir} to your PATH") == len(told)
+    summary = result.stdout.split("Installed, but not on your PATH:")[1]
+    assert summary.splitlines()[0].split()[1:] == told, summary
+    assert result.returncode == 1
+    # Nothing was installed, and a new shell would have the same PATH.
+    assert "auto-installed" not in summary
+    assert "All dependencies installed" not in summary
     calls = (home / "calls").read_text().splitlines()
     assert not [call for call in calls if " install " in call]
 
