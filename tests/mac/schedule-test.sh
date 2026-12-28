@@ -41,7 +41,7 @@ cat >"$STUB" <<'EOF'
 #!/bin/bash
 mkdir -p journal
 for last in "$@"; do :; done
-grep "Run Type" "$last" >journal/scheduled.md
+grep "Run Type" "${last#@}" >journal/scheduled.md
 git add journal/scheduled.md && git commit -q --no-verify -m "docs: a scheduled session"
 EOF
 chmod +x "$STUB"

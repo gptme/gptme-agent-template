@@ -38,6 +38,7 @@ cat >"$TMP/bin/model" <<'STUB'
 #!/bin/bash
 [ -z "${MODEL_SLEEP:-}" ] || sleep "$MODEL_SLEEP"
 for last in "$@"; do :; done
+[[ "$last" != @* ]] || last="${last#@}" # gptme reads the file named after an @
 if [ -f "$last" ]; then cat "$last"; else printf '%s\n' "$last"; fi >"$HOME/prompt.txt"
 [ "${MODEL_JOURNAL:-1}" = 1 ] || exit 0
 file="${AGENT_JOURNAL_PATH:-journal/$(date +%Y-%m-%d)/session-$$.md}"
@@ -164,6 +165,14 @@ messages_one_at_a_time() {
     MODEL_JOURNAL=0 msg_run && MODEL_JOURNAL=0 msg_run || return 1
     [ "$(grep -c "dispatch: msg=" "$LOG")" -eq 4 ]
 }
+# shellcheck disable=SC2016  # $1 is for the command that the runner starts
+custom_commands() {
+    message 20261225-010203-000001-sender-one
+    AGENT_MSG_PENDING_CMD='ls messages/inbox' AGENT_MSG_RUN_CMD='echo "ran $1" | cat' msg_run || return 1
+    grep -q "ran 20261225-010203-000001-sender-one.md" "$LOG" || { echo "not started"; return 1; }
+    rm "$AGENT"/messages/inbox/*
+    AGENT_MSG_PENDING_CMD='ls messages/inbox' AGENT_MSG_RUN_CMD='echo "ran $1"' msg_run
+}
 message_slot_occupied() {
     message 20261225-010203-000001-sender-hello
     hold /tmp/macagent-agent-msg.lock
@@ -200,6 +209,7 @@ check "message runner: nothing pending" no_message
 check "message runner: one message starts one session" one_message
 check "message runner: takes Unicode letters, refuses invisible characters" message_names
 check "message runner: after a timeout, one message at a time" messages_one_at_a_time
+check "message runner: your own pending and run commands" custom_commands
 check "message runner: waits while another session runs" message_slot_occupied
 check "commit-memory: a new memory is committed" memory_is_committed
 check "commit-memory: skips while another sweep runs, then commits" memory_waits_for_other_sweep
