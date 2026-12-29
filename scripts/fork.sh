@@ -167,9 +167,9 @@ fi
 # (e.g. another user owns it), stop before anything is created: drafts could not
 # be told from template files.
 SOURCE_TRACKED=""
-# A vendored template can be tracked by an enclosing checkout. Look for its
-# marker too, without treating git's refusal to read it as an unpacked archive.
-SOURCE_GIT_DIR="$SOURCE_DIR"
+# A vendored template can be tracked by an enclosing checkout. Follow physical
+# parents (also through symlinks), without treating git's refusal as an archive.
+SOURCE_GIT_DIR="$(cd "$SOURCE_DIR" && pwd -P)"
 while [ ! -e "$SOURCE_GIT_DIR/.git" ] && [ "$SOURCE_GIT_DIR" != / ]; do
     SOURCE_GIT_DIR="$(dirname "$SOURCE_GIT_DIR")"
 done
