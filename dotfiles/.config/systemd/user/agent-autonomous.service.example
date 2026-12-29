@@ -3,19 +3,18 @@ Description=Agent Autonomous Operation
 After=network.target
 
 [Service]
-Type=simple
+# oneshot: the run counts as "starting" until it ends, so TimeoutStartSec limits
+# the whole run. There is no Restart=: a failed run is tried again at the next
+# scheduled time, not every few minutes.
+Type=oneshot
 WorkingDirectory=/path/to/your/workspace
 ExecStart=/path/to/your/workspace/scripts/runs/autonomous/autonomous-run.sh
 StandardOutput=journal
 StandardError=journal
 
-# Restart on failure with exponential backoff
-Restart=on-failure
-RestartSec=300
-
-# Resource limits
+# Resource limits. Keep the time above SCRIPT_TIMEOUT in the launcher.
 TimeoutStartSec=3600
 MemoryMax=4G
 
-[Install]
-WantedBy=default.target
+# No [Install] section: enable the timer, not this service. An enabled service
+# would also run at every login.

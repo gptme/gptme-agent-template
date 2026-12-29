@@ -233,8 +233,9 @@ function copy_file() {
         # units it installs ("gptme-agent-$..."): those are not the agent's name.
         # Names go through the environment, not the perl source: spliced in,
         # "/" ended the s/// early and "@x"/"$x" interpolated as variables.
+        # gptme/<template> and <template>#123 mean the upstream repository: keep them.
         NAME_TEMPLATE="$NAME_TEMPLATE" NEW_AGENT="$NEW_AGENT" \
-            perl -i -pe 's/\Q$ENV{NAME_TEMPLATE}\E-template/$ENV{NEW_AGENT}/g; s/\Q$ENV{NAME_TEMPLATE}\E(?!-\$| (?:create|install|uninstall|start|stop|restart|run|status|logs|list|scan|doctor)\b)/$ENV{NEW_AGENT}/g' "$file"
+            perl -i -pe 's/(?<!gptme\/)\Q$ENV{NAME_TEMPLATE}\E-template(?!#\d)/$ENV{NEW_AGENT}/g; s/\Q$ENV{NAME_TEMPLATE}\E(?!-\$|-template| (?:create|install|uninstall|start|stop|restart|run|status|logs|list|scan|doctor)\b)/$ENV{NEW_AGENT}/g' "$file"
         # Collapse 3+ consecutive blank lines to 2 (cleanup after template stripping)
         perl -i -pe 'BEGIN{undef $/;} s/\n{4,}/\n\n\n/gs' "$file"
     done
@@ -270,7 +271,7 @@ copy_file WORKFLOW.md
 # AGENTS.md natively as of 2.1.277; no CLAUDE.md symlink is needed.
 copy_file AGENTS.md
 # Claude Code hook config: registers the lesson-matcher (UserPromptSubmit/PreToolUse)
-# and the post-session record writer (Stop) so a fork is observable and lesson-aware
+# and the post-session record writer (Stop, SessionEnd) so a fork is observable and lesson-aware
 # by default. .claude/hooks/match-lessons.py is a symlink into gptme-contrib; cp -r
 # preserves it. .claude/hooks/run-hook.sh is a real file that every hook command goes
 # through, so a missing hook script is skipped instead of blocking the session;
@@ -420,7 +421,8 @@ FORK_OPTIONS=()
 (cd "${TARGET_DIR}" && git submodule update --init --recursive)
 # If the template pins gptme-contrib to a specific commit (e.g. ahead of master),
 # fetch and checkout that exact commit in the forked workspace
-CONTRIB_COMMIT=$(cd "${SOURCE_DIR}" && git ls-files -s gptme-contrib | awk '{print $2}')
+# (a template downloaded as a ZIP is not a git checkout and has no pin)
+CONTRIB_COMMIT=$( (git -C "${SOURCE_DIR}" ls-files -s gptme-contrib 2>/dev/null || true) | awk '{print $2}')
 if [ -n "${CONTRIB_COMMIT}" ]; then
     CURRENT_COMMIT=$(cd "${TARGET_DIR}/gptme-contrib" && git rev-parse HEAD)
     if [ "${CURRENT_COMMIT}" != "${CONTRIB_COMMIT}" ]; then
@@ -505,7 +507,7 @@ fi
 (cd "${TARGET_DIR}" && git commit --no-verify -m "feat: initialize ${NEW_AGENT} agent workspace")
 
 # Make the target directory relative to the current directory (prettier output)
-TARGET_DIR_RELATIVE=$(python3 -c "import os, sys; print(os.path.relpath('${TARGET_DIR}', start='$(pwd)'))")
+TARGET_DIR_RELATIVE=$(python3 -c 'import os, shlex, sys; print(shlex.quote(os.path.relpath(sys.argv[1], sys.argv[2])))' "${TARGET_DIR}" "$(pwd)")
 
 # Build success message
 EXTRAS_MSG=""

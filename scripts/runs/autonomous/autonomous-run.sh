@@ -225,7 +225,7 @@ MANUAL_QUEUE="$WORKSPACE/state/queue-manual.md"
 # shellcheck disable=SC2034  # Template placeholders for agent customization
 GENERATED_QUEUE="$WORKSPACE/state/queue-generated.md"
 
-PROMPT_FILE=/tmp/autonomous-prompt-$$.txt
+PROMPT_FILE=$(mktemp /tmp/autonomous-prompt-XXXXXX)
 
 # Create autonomous operation prompt
 # CUSTOMIZE THIS SECTION with your agent's specific workflow and guidelines

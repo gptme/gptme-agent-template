@@ -310,3 +310,74 @@ def test_dash_name_from_the_directory_does_not_blame_an_option(tmp_path: Path) -
     assert "options go before" not in result.stderr
     assert "pass a name as the second argument" in result.stderr
     assert not list((tmp_path / "work").iterdir()), "left something behind"
+
+
+def test_target_path_with_an_apostrophe(tmp_path: Path) -> None:
+    """The path was pasted into Python source, so fork.sh died after the commit
+    and never printed the next steps."""
+    env = _fork_env(tmp_path)
+    result = _fork(tmp_path, env, "./o'brien-agent", "Rover")
+    assert result.returncode == 0, result.stdout + result.stderr
+    step = re.search(r"^1\. (cd .+)$", result.stdout, re.MULTILINE)
+    assert step, result.stdout
+    # The printed command must work when pasted.
+    where = subprocess.run(
+        ["bash", "-c", f"{step[1]} && pwd -P"],
+        cwd=tmp_path / "work",
+        capture_output=True,
+        text=True,
+        check=True,
+    ).stdout.strip()
+    assert Path(where) == (tmp_path / "work" / "o'brien-agent").resolve()
+
+
+def test_fork_from_a_template_that_is_not_a_git_checkout(tmp_path: Path) -> None:
+    """GitHub's "Download ZIP" has no .git: the fork stopped before its first commit."""
+    env = _fork_env(tmp_path)
+    template = tmp_path / "template-zip"
+    for name in _git("ls-files", "-z", cwd=TEMPLATE, env=env).split("\0"):
+        source = TEMPLATE / name
+        if not name or (source.is_dir() and not source.is_symlink()):
+            continue
+        (template / name).parent.mkdir(parents=True, exist_ok=True)
+        shutil.copy2(source, template / name, follow_symlinks=False)
+    (template / "gptme-contrib").mkdir()
+    fork = template / "scripts" / "fork.sh"
+    result = _fork(tmp_path, env, "./rover", "Rover", fork=fork)
+    assert result.returncode == 0, result.stdout + result.stderr
+    target = tmp_path / "work" / "rover"
+    assert _git("rev-list", "--count", "HEAD", cwd=target, env=env).strip() == "1"
+
+
+def test_links_to_the_template_repository_survive_the_rename(tmp_path: Path) -> None:
+    env = _fork_env(tmp_path)
+    result = _fork(tmp_path, env, "./rover", "Rover")
+    assert result.returncode == 0, result.stdout + result.stderr
+    target = tmp_path / "work" / "rover"
+    msg_readme = (target / "scripts" / "runs" / "agent-msg" / "README.md").read_text()
+    assert "https://github.com/gptme/gptme-agent-template/issues/119" in msg_readme
+    renamed = subprocess.run(
+        ["git", "grep", "-nE", r"gptme/Rover|Rover#[0-9]|Rover-template"],
+        cwd=target,
+        env=env,
+        capture_output=True,
+        text=True,
+    )
+    assert renamed.stdout == ""
+
+
+def test_next_steps_work_from_a_symlinked_directory(tmp_path: Path) -> None:
+    env = _fork_env(tmp_path)
+    real = tmp_path / "data" / "deep" / "work"
+    real.mkdir(parents=True)
+    (tmp_path / "work").symlink_to(real)
+    result = subprocess.run(
+        ["bash", "-c", 'cd "$1" && exec bash "$2" "$1/rover" Rover', "_"]
+        + [str(tmp_path / "work"), str(FORK)],
+        env=env,
+        capture_output=True,
+        text=True,
+        timeout=300,
+    )
+    assert result.returncode == 0, result.stdout + result.stderr
+    assert re.search(r"^1\. cd rover$", result.stdout, re.MULTILINE), result.stdout

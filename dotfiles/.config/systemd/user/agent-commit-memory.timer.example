@@ -1,8 +1,8 @@
 [Unit]
 Description=Periodically commit uncommitted agent memory/ files
-Requires=agent-commit-memory.service
 
 [Timer]
+Unit=agent-commit-memory.service
 # Sweep every 30 minutes (customize as needed). Memory writes that a session
 # made but never committed are picked up here, so they survive even if the
 # writing session died. Persistent=true runs a missed sweep after downtime.

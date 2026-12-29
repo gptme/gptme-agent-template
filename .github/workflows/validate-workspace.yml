@@ -88,8 +88,9 @@ jobs:
         # Regression test: verify no "gptme-agent" references remain
         # (except in .git/ and gptme-contrib/ submodule which are not user-facing)
         # Regression test for template string replacement
-        # The gptme-agent command and its units keep their name (same pattern as in fork.sh)
-        LEAKS=$(grep -rP 'gptme-agent(?!-\$| (?:create|install|uninstall|start|stop|restart|run|status|logs|list|scan|doctor)\b)' --include="*.md" --include="*.toml" --include="*.yaml" --include="*.yml" --include="*.sh" . \
+        # The gptme-agent command and its units keep their name (same pattern as in fork.sh),
+        # and so do references to the template repository.
+        LEAKS=$(grep -rP '(?<!gptme/(?=gptme-agent-template))gptme-agent(?!-\$|-template#\d| (?:create|install|uninstall|start|stop|restart|run|status|logs|list|scan|doctor)\b)' --include="*.md" --include="*.toml" --include="*.yaml" --include="*.yml" --include="*.sh" . \
           --exclude-dir=.git --exclude-dir=gptme-contrib 2>/dev/null || true)
         if [ -n "$LEAKS" ]; then
           echo "❌ Found unreplaced 'gptme-agent' references in forked workspace:"
