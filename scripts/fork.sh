@@ -192,9 +192,15 @@ echo "Copying core files..."
 
 # A directory is copied from disk, so it can hold files that are not part of the
 # template: drafts, editor backups, local settings. The new agent would commit them.
-# In an unpacked archive git tracks nothing (not even this script), so keep all.
+# In an unpacked archive (no .git) git tracks nothing, so keep all; if .git exists
+# but git refuses to read the checkout (e.g. dubious ownership), fail instead of
+# silently copying untracked drafts.
 function drop_untracked() {
-    git -C "$SOURCE_DIR" ls-files --error-unmatch scripts/fork.sh >/dev/null 2>&1 || return 0
+    [ -e "$SOURCE_DIR/.git" ] || return 0
+    if ! git -C "$SOURCE_DIR" ls-files --error-unmatch scripts/fork.sh >/dev/null; then
+        echo "Error: $SOURCE_DIR has .git but git cannot read tracked files (check safe.directory / ownership)" >&2
+        return 1
+    fi
     git -C "$SOURCE_DIR" ls-files -z --others -- "$1" | while IFS= read -r -d '' file; do
         rm -rf "${TARGET_DIR:?}/$file"
     done
@@ -252,6 +258,8 @@ function copy_files() {
 
 # Core documentation and configuration (always included)
 copy_file README.md
+# Systemd unit examples referenced by AGENTS.md and scripts/runs/agent-msg/README.md
+copy_file dotfiles/.config/systemd/user
 # The README links to docs/operating-an-agent.md; copy the docs directory too
 # so the link resolves in forked workspaces.
 copy_file docs

@@ -381,3 +381,43 @@ def test_next_steps_work_from_a_symlinked_directory(tmp_path: Path) -> None:
     )
     assert result.returncode == 0, result.stdout + result.stderr
     assert re.search(r"^1\. cd rover$", result.stdout, re.MULTILINE), result.stdout
+
+
+def test_fork_copies_systemd_units_and_allows_messages_dir(tmp_path: Path) -> None:
+    env = _fork_env(tmp_path)
+    result = _fork(tmp_path, env, "./rover", "Rover")
+    assert result.returncode == 0, result.stdout + result.stderr
+    target = tmp_path / "work" / "rover"
+    systemd_dir = target / "dotfiles" / ".config" / "systemd" / "user"
+    for unit in (
+        "agent-commit-memory.service.example",
+        "agent-commit-memory.timer.example",
+        "agent-msg-run.path.example",
+        "agent-msg-run.service.example",
+        "agent-msg-run.timer.example",
+    ):
+        assert (systemd_dir / unit).is_file(), f"missing {unit}"
+    allowlist = (target / ".github" / "root-structure-allowlist.yaml").read_text()
+    assert re.search(r"^\s*-\s+messages\b", allowlist, re.MULTILINE)
+
+
+def test_fork_fails_when_git_refuses_source_checkout(tmp_path: Path) -> None:
+    env = _fork_env(tmp_path)
+    bad_bin = tmp_path / "badbin"
+    bad_bin.mkdir()
+    real_git = shutil.which("git")
+    assert real_git is not None
+    shim = bad_bin / "git"
+    shim.write_text(
+        f"#!/bin/sh\n"
+        f'case "$*" in\n'
+        f'  *"ls-files --error-unmatch"*) echo "fatal: detected dubious ownership" >&2; exit 128 ;;\n'
+        f"esac\n"
+        f'exec "{real_git}" "$@"\n'
+    )
+    shim.chmod(0o755)
+    env["PATH"] = f"{bad_bin}:{env['PATH']}"
+
+    result = _fork(tmp_path, env, "./rover", "Rover")
+    assert result.returncode != 0
+    assert "ownership" in result.stderr
