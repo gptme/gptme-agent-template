@@ -99,6 +99,10 @@ make test        # All tests
 make typecheck   # Type checking
 ```
 
+### Updating From the Template
+
+When asked to update yourself from the template, run `scripts/update-from-template.sh` from a clean checkout, resolve any conflicts it marks, do the change list entries it prints that need a hand, and run `gptme-agent doctor`. See "Staying current with the template" in ARCHITECTURE.md.
+
 ## Multi-Runtime Notes
 
 ### gptme

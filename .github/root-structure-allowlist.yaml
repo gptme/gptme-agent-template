@@ -10,6 +10,7 @@ allowed_entries:
   - .gitignore
   - .gitmodules
   - .pre-commit-config.yaml
+  - .template-origin  # written by scripts/fork.sh, read by scripts/update-from-template.sh
   - gptme.toml
 
   # Identity and documentation (auto-included via gptme.toml)
