@@ -140,17 +140,20 @@ def test_fork_gets_every_lesson_of_the_template(tmp_path: Path) -> None:
             assert linked.is_symlink() or linked.exists(), f"{path} links to {link}"
 
 
-@pytest.mark.parametrize("has_git", [True, False], ids=["checkout", "archive"])
-def test_untracked_files_do_not_reach_the_fork(tmp_path: Path, has_git: bool) -> None:
+@pytest.mark.parametrize("layout", ["checkout", "archive", "tracked-subdirectory"])
+def test_untracked_files_do_not_reach_the_fork(tmp_path: Path, layout: str) -> None:
     """Drafts in the template checkout were copied and committed in new agents."""
     env = _fork_env(tmp_path)
     template = tmp_path / "template"
     _git("clone", "-q", str(TEMPLATE), str(template), cwd=tmp_path, env=env)
     shutil.copy(FORK, template / "scripts" / "fork.sh")
-    if not has_git:
-        # Unpacked inside some other repo, which tracks none of it.
+    if layout != "checkout":
+        # An archive or a vendored template inside an enclosing repository.
         shutil.rmtree(template / ".git")
         _git("init", "-q", cwd=tmp_path, env=env)
+        if layout == "tracked-subdirectory":
+            _git("add", "template", cwd=tmp_path, env=env)
+    has_git = layout != "archive"
     drafts = ["lessons/tools/draft.md", "scripts/old/try me.sh", "docs/café.md"]
     for draft in drafts:
         (template / draft).parent.mkdir(exist_ok=True)
@@ -406,8 +409,18 @@ def test_fork_copies_systemd_units_and_allows_messages_dir(tmp_path: Path) -> No
     assert re.search(r"^\s*-\s+messages\b", allowlist, re.MULTILINE)
 
 
-def test_fork_fails_when_git_refuses_source_checkout(tmp_path: Path) -> None:
+@pytest.mark.parametrize("layout", ["checkout", "tracked-subdirectory"])
+def test_fork_fails_when_git_refuses_source_checkout(
+    tmp_path: Path, layout: str
+) -> None:
     env = _fork_env(tmp_path)
+    template = tmp_path / "template"
+    _git("clone", "-q", str(TEMPLATE), str(template), cwd=tmp_path, env=env)
+    shutil.copy(FORK, template / "scripts" / "fork.sh")
+    if layout == "tracked-subdirectory":
+        shutil.rmtree(template / ".git")
+        _git("init", "-q", cwd=tmp_path, env=env)
+        _git("add", "template", cwd=tmp_path, env=env)
     bad_bin = tmp_path / "badbin"
     bad_bin.mkdir()
     real_git = shutil.which("git")
@@ -423,7 +436,9 @@ def test_fork_fails_when_git_refuses_source_checkout(tmp_path: Path) -> None:
     shim.chmod(0o755)
     env["PATH"] = f"{bad_bin}:{env['PATH']}"
 
-    result = _fork(tmp_path, env, "./rover", "Rover")
+    result = _fork(
+        tmp_path, env, "./rover", "Rover", fork=template / "scripts" / "fork.sh"
+    )
     assert result.returncode != 0
     assert "ownership" in result.stderr
     # Nothing half-made is left behind: a second try would refuse the directory

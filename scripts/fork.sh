@@ -167,7 +167,13 @@ fi
 # (e.g. another user owns it), stop before anything is created: drafts could not
 # be told from template files.
 SOURCE_TRACKED=""
-if [ -e "$SOURCE_DIR/.git" ] && ! SOURCE_TRACKED=$(git -C "$SOURCE_DIR" ls-files -- scripts/fork.sh); then
+# A vendored template can be tracked by an enclosing checkout. Look for its
+# marker too, without treating git's refusal to read it as an unpacked archive.
+SOURCE_GIT_DIR="$SOURCE_DIR"
+while [ ! -e "$SOURCE_GIT_DIR/.git" ] && [ "$SOURCE_GIT_DIR" != / ]; do
+    SOURCE_GIT_DIR="$(dirname "$SOURCE_GIT_DIR")"
+done
+if [ -e "$SOURCE_GIT_DIR/.git" ] && ! SOURCE_TRACKED=$(git -C "$SOURCE_DIR" ls-files -- scripts/fork.sh); then
     echo "Error: git cannot read the template in $SOURCE_DIR (see its message above)" >&2
     exit 1
 fi
