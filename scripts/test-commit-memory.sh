@@ -341,7 +341,6 @@ test_race_everything_committed() {
     for helper in no yes; do
         repo="$(mktemp -d)"
         setup_repo "$repo"
-        echo "/shim/" >>"$repo/.git/info/exclude"
         [ "$helper" = no ] || add_plain_safe_commit_stub "$repo"
         echo "b" >"$repo/memory/b.md"
         race_after_first_status "$repo/shim" \
@@ -359,7 +358,6 @@ test_race_one_file_gone() {
     for helper in no yes; do
         repo="$(mktemp -d)"
         setup_repo "$repo"
-        echo "/shim/" >>"$repo/.git/info/exclude"
         [ "$helper" = no ] || add_plain_safe_commit_stub "$repo"
         echo "a" >"$repo/memory/a.md"
         echo "b" >"$repo/memory/b.md"
