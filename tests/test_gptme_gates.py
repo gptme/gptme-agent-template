@@ -311,7 +311,11 @@ def test_identity_opt_out_clears_inherited_trailer(tmp_path: Path) -> None:
 
 @pytest.mark.parametrize("identity", ["1", "0"])
 def test_commit_hook_follows_identity_setting(tmp_path: Path, identity: str) -> None:
-    """The hook also looks in parent processes, where the launcher's id stays."""
+    """Run the real commit hook under a runner started inside another session.
+
+    With identity on, the runner passes the id on itself. With it off, the id is
+    still in the environment of the runner's own process, where the hook looks.
+    """
     if not COMMIT_HOOK.is_file():
         pytest.skip("gptme-contrib is not checked out")
     _setup_workspace(tmp_path)
