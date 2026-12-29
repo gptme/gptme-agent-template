@@ -27,6 +27,10 @@ RUNNER = (
 )
 LIB = Path(__file__).resolve().parents[1] / "scripts" / "lib"
 HOOK = Path(__file__).resolve().parents[1] / ".claude" / "hooks" / "post-session.py"
+COMMIT_HOOK = (
+    Path(__file__).resolve().parents[1]
+    / "gptme-contrib/dotfiles/.config/git/hooks/prepare-commit-msg"
+)
 
 
 def _setup_workspace(tmp_path: Path) -> Path:
@@ -211,7 +215,8 @@ def _capture_identity(tmp_path: Path, env_extra: dict[str, str]) -> dict:
         "from pathlib import Path\n"
         "args = sys.argv[1:]\n"
         "keys = ('AGENT_SESSION_ID', 'GIT_COMMITTER_SESSION_ID', "
-        "'AGENT_SESSION_LABEL', 'AGENT_DISPATCH_KIND', 'AGENT_DISPATCH_CAUSE')\n"
+        "'AGENT_SESSION_LABEL', 'AGENT_DISPATCH_KIND', 'AGENT_DISPATCH_CAUSE', "
+        "'AGENT_SESSION_TRAILER')\n"
         "capture = {key: os.environ.get(key) for key in keys}\n"
         "capture['args'] = args\n"
         "home = Path(os.environ['HOME'])\n"
@@ -292,11 +297,41 @@ def test_identity_opt_out_clears_inherited_trailer(tmp_path: Path) -> None:
         {
             "AGENT_SESSION_IDENTITY": "0",
             "GIT_COMMITTER_SESSION_ID": "11111111-1111-4111-8111-111111111111",
+            "AGENT_SESSION_ID": "11111111-1111-4111-8111-111111111111",
+            "AGENT_SESSION_LABEL": "1111",
         },
     )
     assert "--name" not in captured["args"]
     assert captured["GIT_COMMITTER_SESSION_ID"] is None
+    assert captured["AGENT_SESSION_ID"] is None
+    assert captured["AGENT_SESSION_LABEL"] is None
+    assert captured["AGENT_SESSION_TRAILER"] == "0"
     assert captured["record"] is None
+
+
+@pytest.mark.parametrize("identity", ["1", "0"])
+def test_commit_hook_follows_identity_setting(tmp_path: Path, identity: str) -> None:
+    """The hook also looks in parent processes, where the launcher's id stays."""
+    if not COMMIT_HOOK.is_file():
+        pytest.skip("gptme-contrib is not checked out")
+    _setup_workspace(tmp_path)
+    message = tmp_path / "COMMIT_EDITMSG"
+    message.write_text("feat: something\n")
+    (tmp_path / "bin" / "gptme").write_text(
+        "#!/bin/bash\n"
+        f"PATH=/usr/bin:/bin python3 '{COMMIT_HOOK}' '{message}' message\n"
+    )
+    result = _run(
+        tmp_path,
+        {
+            "FORCE_SESSION": "1",
+            "AGENT_SESSION_IDENTITY": identity,
+            "AGENT_SESSION_ID": "parent-session",
+        },
+    )
+    assert result.returncode == 0, result.stdout + result.stderr
+    linked = "Git-Session-Id: parent-session" in message.read_text()
+    assert linked == (identity == "1")
 
 
 def test_parent_session_is_passed_through(tmp_path: Path) -> None:

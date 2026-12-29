@@ -310,7 +310,7 @@ if [ "$WITH_AUTONOMOUS" = false ]; then
         echo "To add it, re-fork without \`--without-autonomous\`, or copy from the template."
     } > "${TARGET_DIR}/scripts/runs/autonomous/README.md"
     # Strip docs for run scripts that are not included in this fork.
-    perl -i -0pe 's/<!--autonomous-->.*?<!--\/autonomous-->\n?//gs' "${TARGET_DIR}/README.md" "${TARGET_DIR}/TOOLS.md"
+    perl -i -0pe 's/<!--autonomous-->.*?<!--\/autonomous-->\n?//gs' "${TARGET_DIR}/README.md" "${TARGET_DIR}/TOOLS.md" "${TARGET_DIR}/TASKS.md"
 else
     # Fill in the launchers' agent name, so they work without editing. It lands
     # in a double-quoted bash string ($ and ` need escaping) and in lock file
@@ -387,7 +387,7 @@ else
 fi
 
 # Clean up remaining conditional comment tags (keep content, remove markers)
-perl -i -pe 's/<!--(?:autonomous|people|state|projects)-->//g; s/<!--\/(?:autonomous|people|state|projects)-->//g' "${TARGET_DIR}/README.md" "${TARGET_DIR}/TOOLS.md"
+perl -i -pe 's/<!--(?:autonomous|people|state|projects)-->//g; s/<!--\/(?:autonomous|people|state|projects)-->//g' "${TARGET_DIR}/README.md" "${TARGET_DIR}/TOOLS.md" "${TARGET_DIR}/TASKS.md"
 
 # Copy templates (always included)
 copy_file journal/templates/daily.md

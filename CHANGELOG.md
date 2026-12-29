@@ -37,6 +37,12 @@ do not add notes or footers between entries or after the last one.
 
 ## Entries
 
+## 2026-12-29 - Runners: turning session identity off also keeps the trailer out of commits
+
+- **Action:** recommended
+- **Source:** the PR that adds this entry (#222)
+- **Do:** Only if you set `AGENT_SESSION_IDENTITY=0`: copy the last `else` branch of the session identity section from the runner you use (`autonomous-run.sh` or `autonomous-run-cc.sh`). Before this, a run started from inside another agent session still put that session's `Git-Session-Id` on its commits. If you forked with `--minimal` or `--without-autonomous`, you can delete the "Autonomous Operation" section of `TOOLS.md`; it names scripts you don't have.
+
 ## 2026-12-28 - Claude Code: one session record per interactive session
 
 - **Action:** recommended

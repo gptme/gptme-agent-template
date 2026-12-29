@@ -143,8 +143,9 @@ To opt out and leave commits and session records unlinked, set
 AGENT_SESSION_IDENTITY=0 ./scripts/runs/autonomous/autonomous-run-cc.sh
 ```
 
-Opting out also clears any inherited `GIT_COMMITTER_SESSION_ID` from the
-launching environment so commits are never attributed to a parent session. The
+Opting out also clears the session id inherited from the launching environment and
+sets `AGENT_SESSION_TRAILER=0`, so the commit hook adds no trailer and commits are
+never attributed to a parent session. The
 Claude Code runner still reserves a journal path when identity linking is disabled.
 
 ### 4. Schedule with systemd (Linux)
