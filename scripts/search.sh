@@ -14,9 +14,9 @@ if [ -z "$QUERY" ]; then
 fi
 
 # For each matching file
-git grep -l "$QUERY" | while read -r file; do
+git grep -lz -e "$QUERY" | while IFS= read -r -d '' file; do
     # Get the matching line numbers
-    line_nums=$(git grep -n "$QUERY" "$file" | cut -d: -f2)
+    line_nums=$(git --literal-pathspecs grep -hn -e "$QUERY" -- "$file" | cut -d: -f1)
 
     # For each match in the file
     while read -r line_num; do
@@ -34,7 +34,7 @@ git grep -l "$QUERY" | while read -r file; do
 
             # Print as markdown codeblock
             echo "\`\`\`$location"
-            sed -n "${start},${end}p" "$file"
+            sed -n "${start},${end}p" < "$file"
             echo "\`\`\`"
             echo
         fi
