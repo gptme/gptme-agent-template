@@ -206,7 +206,7 @@ def test_unrelated_writes_are_not_committed(tmp_path: Path) -> None:
     lines = []
     for line in proc.stdout:
         lines.append(line)
-        if "Rendering both revisions" in line:
+        if "Rendering template revisions" in line:
             (agent / "local-notes.txt").write_text("another session's work\n")
             (agent / "staged-notes.txt").write_text("staged by it\n")
             _git("add", "staged-notes.txt", cwd=agent, env=env)
@@ -1050,3 +1050,82 @@ def test_safe_only_then_ordinary_update_across_newer_template_revision(
     origin_p2 = (agent / ".template-origin").read_text()
     assert f"revision={rev3}" in origin_p2
     assert "deferred=" not in origin_p2
+
+
+def test_safe_only_edge_cases_owner_toml_and_deferred_additions(
+    tmp_path: Path,
+) -> None:
+    """Cover three --safe-only edge cases:
+    1. Owner-modified gptme.toml (unchanged by template) is not rewritten.
+    2. A deferred colliding addition deleted by the owner stays deleted.
+    3. A deferred colliding addition also removed by the template is dropped cleanly.
+    """
+    env, tpl, agent = _setup(tmp_path)
+
+    # 1. Owner customizes gptme.toml and deletes the setup task without removing
+    #    its gptme.toml entry; template did not touch gptme.toml.
+    toml_path = agent / "gptme.toml"
+    toml_path.write_text(toml_path.read_text() + "\n# owner custom comment\n")
+    setup_task = agent / "tasks/initial-agent-setup.md"
+    if setup_task.exists():
+        setup_task.unlink()
+    toml_before = toml_path.read_bytes()
+
+    # 2 & 3. Template adds two files that already exist locally with owner content.
+    (tpl / "scripts/collide-keep.sh").write_text("#!/bin/sh\necho template keep\n")
+    (tpl / "scripts/collide-drop.sh").write_text("#!/bin/sh\necho template drop\n")
+    _git("add", "scripts/collide-keep.sh", "scripts/collide-drop.sh", cwd=tpl, env=env)
+    _git("commit", "-qm", "add colliding helpers", cwd=tpl, env=env)
+
+    (agent / "scripts/collide-keep.sh").write_text("#!/bin/sh\necho owner keep\n")
+    (agent / "scripts/collide-drop.sh").write_text("#!/bin/sh\necho owner drop\n")
+    _git("add", "-A", cwd=agent, env=env)
+    _git(
+        "commit",
+        "-qm",
+        "owner customizes toml and adds local scripts",
+        cwd=agent,
+        env=env,
+    )
+
+    # Pass 1: --safe-only must leave gptme.toml byte-identical and defer both collisions
+    safe = subprocess.run(
+        [
+            "bash",
+            "scripts/update-from-template.sh",
+            "--template",
+            str(tpl),
+            "--safe-only",
+        ],
+        cwd=agent,
+        env=env,
+        stdin=subprocess.DEVNULL,
+        capture_output=True,
+        text=True,
+        timeout=600,
+    )
+    assert safe.returncode == 0, safe.stdout + safe.stderr
+    assert toml_path.read_bytes() == toml_before
+    origin_p1 = (agent / ".template-origin").read_text()
+    assert ":scripts/collide-keep.sh" in origin_p1
+    assert ":scripts/collide-drop.sh" in origin_p1
+
+    # Owner deletes both colliding files; template removes collide-drop.sh
+    (agent / "scripts/collide-keep.sh").unlink()
+    (agent / "scripts/collide-drop.sh").unlink()
+    _git("add", "-A", cwd=agent, env=env)
+    _git("commit", "-qm", "owner deletes both colliding scripts", cwd=agent, env=env)
+
+    (tpl / "scripts/collide-drop.sh").unlink()
+    _git("add", "-A", cwd=tpl, env=env)
+    _git("commit", "-qm", "template removes collide-drop.sh", cwd=tpl, env=env)
+
+    # Pass 2: ordinary update preserves owner deletion of collide-keep.sh and
+    # cleanly drops collide-drop.sh without crashing
+    second = _update(agent, tpl, env)
+    out = second.stdout + second.stderr
+    assert second.returncode == 0, out
+    assert not (agent / "scripts/collide-keep.sh").exists()
+    assert not (agent / "scripts/collide-drop.sh").exists()
+    assert "scripts/collide-keep.sh (you deleted it; the template has it)" in out
+    assert "deferred=" not in (agent / ".template-origin").read_text()

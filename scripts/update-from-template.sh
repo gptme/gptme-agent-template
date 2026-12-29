@@ -354,8 +354,10 @@ while IFS= read -r f; do
     # The setup task is seeded once; an older agent got through setup without it.
     case "$f" in "$ORIGIN_FILE"|tasks/initial-agent-setup.md) continue ;; esac
     file_base_rev="$OLD_REV"
+    is_prior_deferred=false
     if p_rev="$(prior_deferred_base "$f")"; then
         file_base_rev="$p_rev"
+        is_prior_deferred=true
     fi
     o="$(base_dir_for_rev "$file_base_rev")/$f" n="$NEW/$f" a="$f"
     if { [ -e "$a" ] || [ -L "$a" ]; } && git check-ignore -q -- "$f"; then
@@ -364,6 +366,8 @@ while IFS= read -r f; do
     fi
     if [ -e "$o" ] || [ -L "$o" ]; then
         { [ -e "$n" ] || [ -L "$n" ]; } && same "$o" "$n" && continue  # template did not change it
+    elif [ ! -e "$n" ] && [ ! -L "$n" ]; then
+        continue  # deferred path absent from both base and new template
     fi
     if blocked_parent "$f"; then
         SKIPPED+=("$f (a directory above it is a link or a file in your agent)")
@@ -394,7 +398,7 @@ while IFS= read -r f; do
             # deleted by a commit other than an update was deleted by its owner.
             # With an exact base the file is new, whatever once had its name.
             deleted_by=""
-            if $FROM_GIVEN; then
+            if $FROM_GIVEN || $is_prior_deferred; then
                 deleted_by="$(git log -1 --diff-filter=D --format=%s HEAD -- ":(top,literal)$f" 2>/dev/null || true)"
             fi
             if [ -n "$deleted_by" ] && [[ "$deleted_by" != "chore: update from template "* ]]; then
@@ -461,7 +465,8 @@ show "Left alone, look at them yourself" ${SKIPPED[@]+"${SKIPPED[@]}"}
 # must not get a prompt entry pointing at a file it does not have.
 if [ ! -e tasks/initial-agent-setup.md ] && [ -f gptme.toml ] \
     && grep -q 'tasks/initial-agent-setup.md' gptme.toml \
-    && ! printf '%s\n' ${CONFLICTS[@]+"${CONFLICTS[@]}"} ${DEFERRED_PATHS[@]+"${DEFERRED_PATHS[@]}"} | grep -qx gptme.toml; then
+    && ! printf '%s\n' ${CONFLICTS[@]+"${CONFLICTS[@]}"} ${DEFERRED_PATHS[@]+"${DEFERRED_PATHS[@]}"} | grep -qx gptme.toml \
+    && { ! $SAFE_ONLY || same gptme.toml "$NEW/gptme.toml" || same gptme.toml "$OLD/gptme.toml"; }; then
     if ! $DRY_RUN; then
         # Take out the array element, not the line: an owner may have written
         # the array on one line, and a whole-line delete would drop the rest.
