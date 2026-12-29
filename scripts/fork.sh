@@ -172,8 +172,8 @@ fi
 # Pin the diagnostic language for this check only, not for the rest of the fork.
 if ! SOURCE_TRACKED=$(LC_ALL=C git -C "$SOURCE_DIR" ls-files -- scripts/fork.sh 2>&1); then
     case "$SOURCE_TRACKED" in
-        'fatal: not a git repository (or any of the parent directories): .git'|\
-        'fatal: not a git repository (or any parent up to mount point '*)
+        *'fatal: not a git repository (or any of the parent directories): .git'*|\
+        *'fatal: not a git repository (or any parent up to mount point '*)
             SOURCE_TRACKED=""
             ;;
         *)
@@ -183,6 +183,12 @@ if ! SOURCE_TRACKED=$(LC_ALL=C git -C "$SOURCE_DIR" ls-files -- scripts/fork.sh 
             ;;
     esac
 fi
+# The output can also hold warnings or GIT_TRACE lines: only the path itself on a
+# line means tracked, or every file of an archive would be dropped as a draft.
+case $'\n'"$SOURCE_TRACKED"$'\n' in
+    *$'\nscripts/fork.sh\n'*) ;;
+    *) SOURCE_TRACKED="" ;;
+esac
 
 # Create parent directories if needed
 mkdir -p "$(dirname "$TARGET_DIR")"

@@ -385,6 +385,36 @@ def test_fork_archive_below_git_discovery_ceiling(tmp_path: Path) -> None:
     assert _git("rev-list", "--count", "HEAD", cwd=target, env=env).strip() == "1"
 
 
+@pytest.mark.parametrize("layout", ["archive", "git-init", "checkout"])
+def test_git_warnings_do_not_change_what_is_copied(tmp_path: Path, layout: str) -> None:
+    """A warning on stderr made an archive look tracked: its files were dropped."""
+    env = _fork_env(tmp_path)
+    template = tmp_path / "template"
+    _git("clone", "-q", str(TEMPLATE), str(template), cwd=tmp_path, env=env)
+    shutil.copy(FORK, template / "scripts" / "fork.sh")
+    if layout != "checkout":
+        shutil.rmtree(template / ".git")
+    if layout == "git-init":
+        _git("init", "-q", cwd=template, env=env)
+    (template / "docs" / "draft.md").write_text("draft\n")
+    real_git = shutil.which("git")
+    assert real_git is not None
+    noisy_bin = tmp_path / "noisy-bin"
+    noisy_bin.mkdir()
+    (noisy_bin / "git").write_text(
+        f'#!/bin/sh\necho "warning: noise" >&2\nexec "{real_git}" "$@"\n'
+    )
+    (noisy_bin / "git").chmod(0o755)
+    env["PATH"] = f"{noisy_bin}{os.pathsep}{env['PATH']}"
+    result = _fork(
+        tmp_path, env, "./rover", "Rover", fork=template / "scripts" / "fork.sh"
+    )
+    assert result.returncode == 0, result.stdout + result.stderr
+    docs = tmp_path / "work" / "rover" / "docs"
+    assert (docs / "operating-an-agent.md").is_file()
+    assert (docs / "draft.md").exists() == (layout != "checkout")
+
+
 def test_fork_rejects_a_broken_source_gitfile(tmp_path: Path) -> None:
     """A broken checkout marker must not silently enable copying local drafts."""
     env = _fork_env(tmp_path)
