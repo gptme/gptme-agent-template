@@ -58,6 +58,9 @@ jobs:
         cd /tmp/test-agent
         python3 gptme-contrib/scripts/workspace_validator/validate.py
 
+        # fork.sh only logs a failed hook, so check every link in the new agent here
+        uvx prek run check-markdown-links --all-files
+
         # Additional fork-specific checks
         echo "=== Fork-specific validation ==="
 
