@@ -75,44 +75,47 @@ take_lock 9 "another sweep is running"
 #                  are already gone from the working tree and can't be re-added)
 #   commit_paths — all paths for the git commit pathspec, including rename source paths
 #                  so the staged deletion lands in the same commit as the new file.
-add_files=()
-commit_paths=()
-prev_was_rename=false
-while IFS= read -r -d '' entry; do
-    if $prev_was_rename; then
-        # Rename/copy source token: the file is already gone from the working tree and
-        # already staged for deletion. Include in commit pathspec only — git add would
-        # fail with "pathspec did not match any files".
-        commit_paths+=("$entry")
-        prev_was_rename=false
-        continue
-    fi
-    # Status entries have a 2-char code + space at positions 0-2.
-    [[ ${#entry} -lt 3 || "${entry:2:1}" != " " ]] && continue
-    code="${entry:0:2}"
-    path="${entry:3}"
-    # D in index: staged deletion — file is gone from the working tree, git add
-    # would fail with "pathspec did not match any files". Add to commit_paths only
-    # so the staged deletion lands in the sweep commit without a git add attempt.
-    if [[ "${code:0:1}" == "D" ]]; then
-        commit_paths+=("$path")
-        continue
-    fi
-    # AD/RD/CD: staged add/rename/copy whose destination was then deleted on disk.
-    # Skip it. git add would drop the index entry and fail the pathspec; git rm --cached
-    # would change the shared index without holding commit.lock.
-    if [[ "$code" == "AD" || "$code" == "RD" || "$code" == "CD" ]]; then
-        # R/C entries are followed by a second NUL-terminated source path token; discard it.
-        if [[ "${code:0:1}" == "R" || "${code:0:1}" == "C" ]]; then
-            IFS= read -r -d '' _ || true
+collect_files() {
+    add_files=()
+    commit_paths=()
+    local prev_was_rename=false entry code path
+    while IFS= read -r -d '' entry; do
+        if $prev_was_rename; then
+            # Rename/copy source token: the file is already gone from the working tree and
+            # already staged for deletion. Include in commit pathspec only — git add would
+            # fail with "pathspec did not match any files".
+            commit_paths+=("$entry")
+            prev_was_rename=false
+            continue
         fi
-        continue
-    fi
-    add_files+=("$path")
-    commit_paths+=("$path")
-    # R or C in the index column means the next NUL token is the source path.
-    [[ "${code:0:1}" == "R" || "${code:0:1}" == "C" ]] && prev_was_rename=true || prev_was_rename=false
-done < <(git status --porcelain -z -- "$MEMORY_PATH")
+        # Status entries have a 2-char code + space at positions 0-2.
+        [[ ${#entry} -lt 3 || "${entry:2:1}" != " " ]] && continue
+        code="${entry:0:2}"
+        path="${entry:3}"
+        # D in index: staged deletion — file is gone from the working tree, git add
+        # would fail with "pathspec did not match any files". Add to commit_paths only
+        # so the staged deletion lands in the sweep commit without a git add attempt.
+        if [[ "${code:0:1}" == "D" ]]; then
+            commit_paths+=("$path")
+            continue
+        fi
+        # AD/RD/CD: staged add/rename/copy whose destination was then deleted on disk.
+        # Skip it. git add would drop the index entry and fail the pathspec; git rm --cached
+        # would change the shared index without holding commit.lock.
+        if [[ "$code" == "AD" || "$code" == "RD" || "$code" == "CD" ]]; then
+            # R/C entries are followed by a second NUL-terminated source path token; discard it.
+            if [[ "${code:0:1}" == "R" || "${code:0:1}" == "C" ]]; then
+                IFS= read -r -d '' _ || true
+            fi
+            continue
+        fi
+        add_files+=("$path")
+        commit_paths+=("$path")
+        # R or C in the index column means the next NUL token is the source path.
+        [[ "${code:0:1}" == "R" || "${code:0:1}" == "C" ]] && prev_was_rename=true || prev_was_rename=false
+    done < <(git status --porcelain -z -- "$MEMORY_PATH")
+}
+collect_files
 
 if [ ${#commit_paths[@]} -eq 0 ]; then
     echo "commit-memory: no uncommitted files in $MEMORY_DIR/ — nothing to do"
@@ -121,7 +124,19 @@ fi
 
 echo "commit-memory: committing ${#commit_paths[@]} file(s) in $MEMORY_DIR/"
 
-MSG="chore(memory): periodic sweep — commit ${#commit_paths[@]} file(s)"
+# The list above was read without commit.lock, so a session can commit or remove a
+# listed file before the commit below. That is not an error: read the list again,
+# and end quietly if nothing is left.
+recollect_files() {
+    collect_files
+    [ ${#commit_paths[@]} -eq 0 ] || return 0
+    echo "commit-memory: another commit already took the file(s) — nothing left to do"
+    exit 0
+}
+
+commit_message() {
+    echo "chore(memory): periodic sweep — commit ${#commit_paths[@]} file(s)"
+}
 
 # Prefer git-safe-commit (flock + hot-worktree guards + #642 safeguard). Resolve
 # it by absolute path, NOT via PATH: a systemd user unit inherits a minimal PATH
@@ -150,7 +165,22 @@ if [ "$has_rename_sources" -eq 0 ] && safe_commit_runs; then
     # cycle under its own commit.lock (serializes against concurrent session commits).
     # Scope the dirty-worktree guard to off: a hot worktree may legitimately carry
     # unrelated unstaged edits from a live session that this sweep must not block on.
-    GIT_SAFE_COMMIT_DIRTY_GUARD=off "$SAFE_COMMIT" "${add_files[@]}" -m "$MSG"
+    safe_commit() {
+        GIT_SAFE_COMMIT_DIRTY_GUARD=off "$SAFE_COMMIT" "${add_files[@]}" -m "$(commit_message)"
+    }
+    rc=0
+    safe_commit || rc=$?
+    if [ "$rc" -ne 0 ]; then
+        tried="$(printf '%s\n' "${commit_paths[@]}")"
+        recollect_files
+        # Same files as before: a real failure. A list that now needs the plain
+        # commit below is left to the next sweep, which reports it if it persists.
+        if [ "$tried" = "$(printf '%s\n' "${commit_paths[@]}")" ] \
+            || [ ${#commit_paths[@]} -ne ${#add_files[@]} ]; then
+            exit "$rc"
+        fi
+        safe_commit
+    fi
 else
     # Fallback path (rename/deletion sources present, or git-safe-commit can't run).
     # Must also serialize against session commits that hold commit.lock via
@@ -158,10 +188,11 @@ else
     # other, not against session commits. Use non-blocking so we skip rather than stall.
     exec 10>"$GIT_DIR/commit.lock"
     take_lock 10 "session commit in flight"
+    recollect_files
     if [ ${#add_files[@]} -gt 0 ]; then
         git add -- "${add_files[@]}"
     fi
-    git commit -m "$MSG" -- "${commit_paths[@]}"
+    git commit -m "$(commit_message)" -- "${commit_paths[@]}"
 fi
 
 echo "commit-memory: done"

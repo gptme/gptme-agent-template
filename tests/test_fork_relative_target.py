@@ -260,7 +260,10 @@ def test_tools_link_matches_agent_msg_docs(
     target = tmp_path / "work" / "rover"
     docs_path = "scripts/runs/agent-msg/README.md"
     assert (target / docs_path).is_file() == included
-    assert (f"]({docs_path})" in (target / "TOOLS.md").read_text()) == included
+    tools = (target / "TOOLS.md").read_text()
+    assert (f"]({docs_path})" in tools) == included
+    # The template's block markers are for fork.sh, not for the new agent.
+    assert "autonomous-->" not in tools
 
 
 def test_fork_links_every_contrib_hook(tmp_path: Path) -> None:
