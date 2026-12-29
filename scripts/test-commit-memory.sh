@@ -370,7 +370,28 @@ test_race_one_file_gone() {
     done
 }
 
-# Test 10: a commit that fails for a real reason must still fail the sweep.
+# Test 10: a listed file was edited, then a session staged its deletion or rename.
+test_race_deletion_or_rename_staged() {
+    local repo helper action
+    for helper in no yes; do
+        for action in "git rm -q -f memory/b.md" "git mv memory/b.md memory/c.md"; do
+            repo="$(mktemp -d)"
+            setup_repo "$repo"
+            [ "$helper" = no ] || add_plain_safe_commit_stub "$repo"
+            seq 20 >"$repo/memory/b.md"
+            git -C "$repo" add memory/b.md
+            ALLOW_GIT_IDENTITY=1 git -C "$repo" commit -q -m "add b"
+            echo "edit" >>"$repo/memory/b.md"
+            race_after_first_status "$repo/shim" "$action"
+            sweep_with_race "$repo" || { echo "  sweep failed (helper: $helper, $action)"; return 1; }
+            [ -d "$repo/shim/raced" ] || { echo "  the race did not happen"; return 1; }
+            [ -z "$(git -C "$repo" status --porcelain -- memory)" ] || { echo "  memory/ still dirty"; return 1; }
+            rm -rf "$repo"
+        done
+    done
+}
+
+# Test 11: a commit that fails for a real reason must still fail the sweep.
 test_real_failure_is_reported() {
     local repo helper
     for helper in no yes; do
@@ -397,6 +418,7 @@ run_test "custom MEMORY_DIR with space: rename source must not collide with unre
 run_test "added-then-deleted (AD) does not block later memory commits" test_added_then_deleted_does_not_block
 run_test "race: a session committed everything first" test_race_everything_committed
 run_test "race: a listed file is gone, the rest is committed" test_race_one_file_gone
+run_test "race: a listed file is staged as deleted or renamed" test_race_deletion_or_rename_staged
 run_test "a real commit failure still fails the sweep" test_real_failure_is_reported
 
 echo ""

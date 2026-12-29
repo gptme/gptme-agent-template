@@ -159,33 +159,13 @@ safe_commit_runs() {
     done
     return 1
 }
-has_rename_sources=$(( ${#commit_paths[@]} - ${#add_files[@]} ))
-if [ "$has_rename_sources" -eq 0 ] && safe_commit_runs; then
-    # No rename/deletion-only sources — git-safe-commit handles the full add+commit
-    # cycle under its own commit.lock (serializes against concurrent session commits).
-    # Scope the dirty-worktree guard to off: a hot worktree may legitimately carry
-    # unrelated unstaged edits from a live session that this sweep must not block on.
-    safe_commit() {
-        GIT_SAFE_COMMIT_DIRTY_GUARD=off "$SAFE_COMMIT" "${add_files[@]}" -m "$(commit_message)"
-    }
-    rc=0
-    safe_commit || rc=$?
-    if [ "$rc" -ne 0 ]; then
-        tried="$(printf '%s\n' "${commit_paths[@]}")"
-        recollect_files
-        # Same files as before: a real failure. A list that now needs the plain
-        # commit below is left to the next sweep, which reports it if it persists.
-        if [ "$tried" = "$(printf '%s\n' "${commit_paths[@]}")" ] \
-            || [ ${#commit_paths[@]} -ne ${#add_files[@]} ]; then
-            exit "$rc"
-        fi
-        safe_commit
-    fi
-else
-    # Fallback path (rename/deletion sources present, or git-safe-commit can't run).
-    # Must also serialize against session commits that hold commit.lock via
-    # git-safe-commit — our commit-memory.lock only serializes sweeps against each
-    # other, not against session commits. Use non-blocking so we skip rather than stall.
+
+# Used when rename/deletion sources are present, when git-safe-commit can't run, or
+# when the list changed under it. Must also serialize against session commits that
+# hold commit.lock via git-safe-commit — our commit-memory.lock only serializes
+# sweeps against each other, not against session commits. Use non-blocking so we
+# skip rather than stall.
+plain_commit() {
     exec 10>"$GIT_DIR/commit.lock"
     take_lock 10 "session commit in flight"
     recollect_files
@@ -193,6 +173,25 @@ else
         git add -- "${add_files[@]}"
     fi
     git commit -m "$(commit_message)" -- "${commit_paths[@]}"
+}
+
+has_rename_sources=$(( ${#commit_paths[@]} - ${#add_files[@]} ))
+if [ "$has_rename_sources" -eq 0 ] && safe_commit_runs; then
+    # No rename/deletion-only sources — git-safe-commit handles the full add+commit
+    # cycle under its own commit.lock (serializes against concurrent session commits).
+    # Scope the dirty-worktree guard to off: a hot worktree may legitimately carry
+    # unrelated unstaged edits from a live session that this sweep must not block on.
+    rc=0
+    GIT_SAFE_COMMIT_DIRTY_GUARD=off "$SAFE_COMMIT" "${add_files[@]}" -m "$(commit_message)" || rc=$?
+    if [ "$rc" -ne 0 ]; then
+        tried="$(printf '%s\n' "${commit_paths[@]}" -- ${add_files[@]+"${add_files[@]}"})"
+        recollect_files
+        # Same files as before: a real failure.
+        [ "$tried" != "$(printf '%s\n' "${commit_paths[@]}" -- ${add_files[@]+"${add_files[@]}"})" ] || exit "$rc"
+        plain_commit
+    fi
+else
+    plain_commit
 fi
 
 echo "commit-memory: done"
