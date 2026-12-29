@@ -351,8 +351,8 @@ def test_links_to_the_template_repository_survive_the_rename(tmp_path: Path) -> 
     result = _fork(tmp_path, env, "./rover", "Rover")
     assert result.returncode == 0, result.stdout + result.stderr
     target = tmp_path / "work" / "rover"
-    architecture = (target / "ARCHITECTURE.md").read_text()
-    assert "https://github.com/gptme/gptme-agent-template.git" in architecture
+    msg_readme = (target / "scripts" / "runs" / "agent-msg" / "README.md").read_text()
+    assert "https://github.com/gptme/gptme-agent-template/issues/119" in msg_readme
     renamed = subprocess.run(
         ["git", "grep", "-nE", r"gptme/Rover|Rover#[0-9]|Rover-template"],
         cwd=target,
