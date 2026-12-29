@@ -166,16 +166,22 @@ fi
 # archive, also after "git init" in it. When git refuses to read the checkout
 # (e.g. another user owns it), stop before anything is created: drafts could not
 # be told from template files.
-SOURCE_TRACKED=""
-# A vendored template can be tracked by an enclosing checkout. Follow physical
-# parents (also through symlinks), without treating git's refusal as an archive.
-SOURCE_GIT_DIR="$(cd "$SOURCE_DIR" && pwd -P)"
-while [ ! -e "$SOURCE_GIT_DIR/.git" ] && [ "$SOURCE_GIT_DIR" != / ]; do
-    SOURCE_GIT_DIR="$(dirname "$SOURCE_GIT_DIR")"
-done
-if [ -e "$SOURCE_GIT_DIR/.git" ] && ! SOURCE_TRACKED=$(git -C "$SOURCE_DIR" ls-files -- scripts/fork.sh); then
-    echo "Error: git cannot read the template in $SOURCE_DIR (see its message above)" >&2
-    exit 1
+# Let Git discover the checkout: it follows physical parents, mount boundaries
+# and GIT_CEILING_DIRECTORIES. Only its explicit "no repository" result means an
+# archive; ownership/permission errors and broken gitfiles must still stop us.
+# Pin the diagnostic language for this check only, not for the rest of the fork.
+if ! SOURCE_TRACKED=$(LC_ALL=C git -C "$SOURCE_DIR" ls-files -- scripts/fork.sh 2>&1); then
+    case "$SOURCE_TRACKED" in
+        'fatal: not a git repository (or any of the parent directories): .git'|\
+        'fatal: not a git repository (or any parent up to mount point '*)
+            SOURCE_TRACKED=""
+            ;;
+        *)
+            printf '%s\n' "$SOURCE_TRACKED" >&2
+            echo "Error: git cannot read the template in $SOURCE_DIR (see its message above)" >&2
+            exit 1
+            ;;
+    esac
 fi
 
 # Create parent directories if needed

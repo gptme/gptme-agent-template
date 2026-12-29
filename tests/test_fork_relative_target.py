@@ -368,6 +368,39 @@ def test_fork_from_a_template_that_is_not_a_git_checkout(
     assert _git("rev-list", "--count", "HEAD", cwd=target, env=env).strip() == "1"
 
 
+def test_fork_archive_below_git_discovery_ceiling(tmp_path: Path) -> None:
+    """An unrelated parent checkout beyond Git's ceiling is not the template."""
+    env = _fork_env(tmp_path)
+    template = tmp_path / "template"
+    _git("clone", "-q", str(TEMPLATE), str(template), cwd=tmp_path, env=env)
+    shutil.copy(FORK, template / "scripts" / "fork.sh")
+    shutil.rmtree(template / ".git")
+    _git("init", "-q", cwd=tmp_path, env=env)
+    env["GIT_CEILING_DIRECTORIES"] = str(tmp_path)
+    result = _fork(
+        tmp_path, env, "./rover", "Rover", fork=template / "scripts" / "fork.sh"
+    )
+    assert result.returncode == 0, result.stdout + result.stderr
+    target = tmp_path / "work" / "rover"
+    assert _git("rev-list", "--count", "HEAD", cwd=target, env=env).strip() == "1"
+
+
+def test_fork_rejects_a_broken_source_gitfile(tmp_path: Path) -> None:
+    """A broken checkout marker must not silently enable copying local drafts."""
+    env = _fork_env(tmp_path)
+    template = tmp_path / "template"
+    _git("clone", "-q", str(TEMPLATE), str(template), cwd=tmp_path, env=env)
+    shutil.copy(FORK, template / "scripts" / "fork.sh")
+    shutil.rmtree(template / ".git")
+    (template / ".git").write_text("gitdir: ../missing-checkout\n")
+    result = _fork(
+        tmp_path, env, "./rover", "Rover", fork=template / "scripts" / "fork.sh"
+    )
+    assert result.returncode != 0
+    assert "missing-checkout" in result.stderr
+    assert not (tmp_path / "work" / "rover").exists()
+
+
 def test_links_to_the_template_repository_survive_the_rename(tmp_path: Path) -> None:
     env = _fork_env(tmp_path)
     result = _fork(tmp_path, env, "./rover", "Rover")
