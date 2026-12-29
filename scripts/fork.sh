@@ -386,7 +386,7 @@ else
 fi
 
 # Clean up remaining conditional comment tags (keep content, remove markers)
-perl -i -pe 's/<!--(?:autonomous|people|state|projects)-->//g; s/<!--\/(?:autonomous|people|state|projects)-->//g' "${TARGET_DIR}/README.md"
+perl -i -pe 's/<!--(?:autonomous|people|state|projects)-->//g; s/<!--\/(?:autonomous|people|state|projects)-->//g' "${TARGET_DIR}/README.md" "${TARGET_DIR}/TOOLS.md"
 
 # Copy templates (always included)
 copy_file journal/templates/daily.md
