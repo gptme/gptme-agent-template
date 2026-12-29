@@ -397,7 +397,10 @@ def test_fork_rejects_a_broken_source_gitfile(tmp_path: Path) -> None:
         tmp_path, env, "./rover", "Rover", fork=template / "scripts" / "fork.sh"
     )
     assert result.returncode != 0
-    assert "missing-checkout" in result.stderr
+    # git's own reason is passed on. Its wording, and whether it names the target
+    # or the gitfile, depends on the git version.
+    assert result.stderr.startswith("fatal: "), result.stderr
+    assert "git cannot read the template" in result.stderr
     assert not (tmp_path / "work" / "rover").exists()
 
 
