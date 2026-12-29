@@ -409,6 +409,24 @@ test_real_failure_is_reported() {
     done
 }
 
+# Test 12: git-safe-commit refuses while a session writes another memory file. The
+# changed list must not lead to a commit without git-safe-commit.
+test_refusal_is_not_bypassed() {
+    local repo
+    repo="$(mktemp -d)"
+    setup_repo "$repo"
+    printf '#!/bin/sh\necho refused\nexit 3\n' >"$repo/scripts/git-safe-commit"
+    chmod +x "$repo/scripts/git-safe-commit"
+    echo "a" >"$repo/memory/a.md"
+    race_after_first_status "$repo/shim" "echo b >memory/b.md"
+    if sweep_with_race "$repo"; then
+        echo "  a refusal was reported as success"; return 1
+    fi
+    [ -d "$repo/shim/raced" ] || { echo "  the race did not happen"; return 1; }
+    [ "$(git -C "$repo" rev-list --count HEAD)" -eq 1 ] || { echo "  committed despite the refusal"; return 1; }
+    rm -rf "$repo"
+}
+
 run_test "helper-unavailable fallback" test_no_helper
 run_test "helper-present route" test_with_helper
 run_test "staged rename with outside-memory source-tail collision" test_staged_rename_outside_source
@@ -419,6 +437,7 @@ run_test "added-then-deleted (AD) does not block later memory commits" test_adde
 run_test "race: a session committed everything first" test_race_everything_committed
 run_test "race: a listed file is gone, the rest is committed" test_race_one_file_gone
 run_test "race: a listed file is staged as deleted or renamed" test_race_deletion_or_rename_staged
+run_test "race: a git-safe-commit refusal is not bypassed" test_refusal_is_not_bypassed
 run_test "a real commit failure still fails the sweep" test_real_failure_is_reported
 
 echo ""
