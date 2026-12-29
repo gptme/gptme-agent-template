@@ -6,6 +6,7 @@
 #   2. Helper-present route (git-safe-commit stub present)
 #   3. Staged rename where source tail matches a memory file (was exit 128 / silent corruption)
 #   4. Added-then-deleted (AD) path must not block later memory commits
+#   5. A session committing or removing a file between the listing and the commit
 set -euo pipefail
 
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
@@ -297,6 +298,135 @@ STUB
     rm -rf "$repo"
 }
 
+# Tests 8-10: a session commits (or removes) a memory file right after the sweep has
+# listed it. $2 is what the "session" runs, once, after the first `git status`.
+race_after_first_status() {
+    local shim="$1" action="$2"
+    mkdir -p "$shim"
+    cat >"$shim/git" <<SHIM
+#!/usr/bin/env bash
+export PATH="\${PATH#"$shim":}"
+if [ "\$1" = status ] && mkdir "$shim/raced" 2>/dev/null; then
+    git "\$@"; rc=\$?
+    { $action; } >/dev/null 2>&1
+    exit "\$rc"
+fi
+exec git "\$@"
+SHIM
+    chmod +x "$shim/git"
+}
+
+add_plain_safe_commit_stub() {
+    cat >"$1/scripts/git-safe-commit" <<'STUB'
+#!/usr/bin/env bash
+files=(); msg=""
+while [[ $# -gt 0 ]]; do
+    case "$1" in
+        -m) msg="$2"; shift 2 ;;
+        *) files+=("$1"); shift ;;
+    esac
+done
+git add -- "${files[@]}" && git commit -q -m "$msg" -- "${files[@]}"
+STUB
+    chmod +x "$1/scripts/git-safe-commit"
+}
+
+sweep_with_race() {
+    (cd "$1" && PATH="$1/shim:$PATH" ALLOW_GIT_IDENTITY=1 bash scripts/commit-memory.sh)
+}
+
+# Test 8: the session committed the only dirty file. Nothing is left: exit 0.
+test_race_everything_committed() {
+    local repo helper
+    for helper in no yes; do
+        repo="$(mktemp -d)"
+        setup_repo "$repo"
+        [ "$helper" = no ] || add_plain_safe_commit_stub "$repo"
+        echo "b" >"$repo/memory/b.md"
+        race_after_first_status "$repo/shim" \
+            "git add memory/b.md; ALLOW_GIT_IDENTITY=1 git commit -q -m session"
+        sweep_with_race "$repo" || { echo "  sweep failed (helper: $helper)"; return 1; }
+        [ -d "$repo/shim/raced" ] || { echo "  the race did not happen"; return 1; }
+        [ "$(git -C "$repo" log -1 --format=%s)" = session ] || { echo "  extra commit"; return 1; }
+        rm -rf "$repo"
+    done
+}
+
+# Test 9: one listed file is gone, another is still dirty. The rest is committed.
+test_race_one_file_gone() {
+    local repo helper
+    for helper in no yes; do
+        repo="$(mktemp -d)"
+        setup_repo "$repo"
+        [ "$helper" = no ] || add_plain_safe_commit_stub "$repo"
+        echo "a" >"$repo/memory/a.md"
+        echo "b" >"$repo/memory/b.md"
+        race_after_first_status "$repo/shim" "rm memory/b.md"
+        sweep_with_race "$repo" || { echo "  sweep failed (helper: $helper)"; return 1; }
+        [ -d "$repo/shim/raced" ] || { echo "  the race did not happen"; return 1; }
+        git -C "$repo" cat-file -e HEAD:memory/a.md || { echo "  a.md not committed"; return 1; }
+        [ -z "$(git -C "$repo" status --porcelain -- memory)" ] || { echo "  memory/ still dirty"; return 1; }
+        rm -rf "$repo"
+    done
+}
+
+# Test 10: a listed file was edited, then a session staged its deletion or rename.
+test_race_deletion_or_rename_staged() {
+    local repo helper action
+    for helper in no yes; do
+        for action in "git rm -q -f memory/b.md" "git mv memory/b.md memory/c.md"; do
+            repo="$(mktemp -d)"
+            setup_repo "$repo"
+            [ "$helper" = no ] || add_plain_safe_commit_stub "$repo"
+            seq 20 >"$repo/memory/b.md"
+            git -C "$repo" add memory/b.md
+            ALLOW_GIT_IDENTITY=1 git -C "$repo" commit -q -m "add b"
+            echo "edit" >>"$repo/memory/b.md"
+            race_after_first_status "$repo/shim" "$action"
+            sweep_with_race "$repo" || { echo "  sweep failed (helper: $helper, $action)"; return 1; }
+            [ -d "$repo/shim/raced" ] || { echo "  the race did not happen"; return 1; }
+            [ -z "$(git -C "$repo" status --porcelain -- memory)" ] || { echo "  memory/ still dirty"; return 1; }
+            rm -rf "$repo"
+        done
+    done
+}
+
+# Test 11: a commit that fails for a real reason must still fail the sweep.
+test_real_failure_is_reported() {
+    local repo helper
+    for helper in no yes; do
+        repo="$(mktemp -d)"
+        setup_repo "$repo"
+        [ "$helper" = no ] || add_plain_safe_commit_stub "$repo"
+        printf '#!/bin/sh\nexit 1\n' >"$repo/.git/hooks/pre-commit"
+        chmod +x "$repo/.git/hooks/pre-commit"
+        git -C "$repo" config core.hooksPath "$repo/.git/hooks"
+        echo "b" >"$repo/memory/b.md"
+        if (cd "$repo" && ALLOW_GIT_IDENTITY=1 bash scripts/commit-memory.sh); then
+            echo "  a failing hook was reported as success (helper: $helper)"; return 1
+        fi
+        rm -rf "$repo"
+    done
+}
+
+# Test 12: git-safe-commit refuses while a session writes another memory file. The
+# changed list must not lead to a commit without git-safe-commit.
+test_refusal_is_not_bypassed() {
+    local repo
+    repo="$(mktemp -d)"
+    setup_repo "$repo"
+    printf '#!/bin/sh\necho refused\nexit 3\n' >"$repo/scripts/git-safe-commit"
+    chmod +x "$repo/scripts/git-safe-commit"
+    echo "a" >"$repo/memory/a.md"
+    race_after_first_status "$repo/shim" "echo b >memory/b.md"
+    if sweep_with_race "$repo"; then
+        echo "  a refusal was reported as success"; return 1
+    fi
+    [ -d "$repo/shim/raced" ] || { echo "  the race did not happen"; return 1; }
+    [ "$(git -C "$repo" rev-list --count HEAD)" -eq 1 ] || { echo "  committed despite the refusal"; return 1; }
+    rm -rf "$repo"
+}
+
 run_test "helper-unavailable fallback" test_no_helper
 run_test "helper-present route" test_with_helper
 run_test "staged rename with outside-memory source-tail collision" test_staged_rename_outside_source
@@ -304,6 +434,11 @@ run_test "in-memory rename: both sides committed, second sweep is no-op" test_in
 run_test "standalone staged deletion: committed by sweep, second sweep is no-op" test_staged_deletion
 run_test "custom MEMORY_DIR with space: rename source must not collide with unrelated file" test_custom_dir_space_collision
 run_test "added-then-deleted (AD) does not block later memory commits" test_added_then_deleted_does_not_block
+run_test "race: a session committed everything first" test_race_everything_committed
+run_test "race: a listed file is gone, the rest is committed" test_race_one_file_gone
+run_test "race: a listed file is staged as deleted or renamed" test_race_deletion_or_rename_staged
+run_test "race: a git-safe-commit refusal is not bypassed" test_refusal_is_not_bypassed
+run_test "a real commit failure still fails the sweep" test_real_failure_is_reported
 
 echo ""
 echo "Results: $PASS passed, $FAIL failed"

@@ -141,7 +141,8 @@ def check_mode_default(
     Original check: find agent scripts that are verbatim copies of contrib files
     (should be symlinks) or share names with contrib files (potential drift).
     """
-    if not contrib_dir.exists():
+    # A checkout without its submodules has the directory, but it is empty.
+    if not contrib_dir.is_dir() or not any(contrib_dir.iterdir()):
         print(f"WARNING: gptme-contrib not found at {contrib_dir}", file=sys.stderr)
         print("  Run: git submodule update --init gptme-contrib", file=sys.stderr)
         return 0

@@ -31,7 +31,18 @@
         "hooks": [
           {
             "type": "command",
-            "command": "\"$CLAUDE_PROJECT_DIR\"/.claude/hooks/run-hook.sh --no-block python3 \"$CLAUDE_PROJECT_DIR/.claude/hooks/post-session.py\"",
+            "command": "\"$CLAUDE_PROJECT_DIR\"/.claude/hooks/run-hook.sh --no-block python3 \"$CLAUDE_PROJECT_DIR/.claude/hooks/post-session.py\" --unless-interactive",
+            "timeout": 30
+          }
+        ]
+      }
+    ],
+    "SessionEnd": [
+      {
+        "hooks": [
+          {
+            "type": "command",
+            "command": "\"$CLAUDE_PROJECT_DIR\"/.claude/hooks/run-hook.sh --no-block python3 \"$CLAUDE_PROJECT_DIR/.claude/hooks/post-session.py\" --only-interactive",
             "timeout": 30
           }
         ]

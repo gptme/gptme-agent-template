@@ -12,5 +12,5 @@ StandardError=journal
 # Agents that keep memory outside memory/ should match setup-memory.sh:
 # Environment=MEMORY_DIR=knowledge/claude-memory
 
-[Install]
-WantedBy=default.target
+# No [Install] section: enable the timer, not this service. An enabled service
+# would also run at every login.
