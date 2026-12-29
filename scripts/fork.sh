@@ -162,6 +162,16 @@ if [[ "$NEW_AGENT" == -* ]]; then
     echo "Error: invalid agent name '$NEW_AGENT': must not start with '-' ($hint)" >&2
     exit 1
 fi
+# Whether git tracks the template, see drop_untracked. Empty for an unpacked
+# archive, also after "git init" in it. When git refuses to read the checkout
+# (e.g. another user owns it), stop before anything is created: drafts could not
+# be told from template files.
+SOURCE_TRACKED=""
+if [ -e "$SOURCE_DIR/.git" ] && ! SOURCE_TRACKED=$(git -C "$SOURCE_DIR" ls-files -- scripts/fork.sh); then
+    echo "Error: git cannot read the template in $SOURCE_DIR (see its message above)" >&2
+    exit 1
+fi
+
 # Create parent directories if needed
 mkdir -p "$(dirname "$TARGET_DIR")"
 
@@ -192,15 +202,9 @@ echo "Copying core files..."
 
 # A directory is copied from disk, so it can hold files that are not part of the
 # template: drafts, editor backups, local settings. The new agent would commit them.
-# In an unpacked archive (no .git) git tracks nothing, so keep all; if .git exists
-# but git refuses to read the checkout (e.g. dubious ownership), fail instead of
-# silently copying untracked drafts.
+# In an unpacked archive git tracks nothing (not even this script), so keep all.
 function drop_untracked() {
-    [ -e "$SOURCE_DIR/.git" ] || return 0
-    if ! git -C "$SOURCE_DIR" ls-files --error-unmatch scripts/fork.sh >/dev/null; then
-        echo "Error: $SOURCE_DIR has .git but git cannot read tracked files (check safe.directory / ownership)" >&2
-        return 1
-    fi
+    [ -n "$SOURCE_TRACKED" ] || return 0
     git -C "$SOURCE_DIR" ls-files -z --others -- "$1" | while IFS= read -r -d '' file; do
         rm -rf "${TARGET_DIR:?}/$file"
     done

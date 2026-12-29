@@ -331,7 +331,10 @@ def test_target_path_with_an_apostrophe(tmp_path: Path) -> None:
     assert Path(where) == (tmp_path / "work" / "o'brien-agent").resolve()
 
 
-def test_fork_from_a_template_that_is_not_a_git_checkout(tmp_path: Path) -> None:
+@pytest.mark.parametrize("git_init", [False, True], ids=["archive", "git-init"])
+def test_fork_from_a_template_that_is_not_a_git_checkout(
+    tmp_path: Path, git_init: bool
+) -> None:
     """GitHub's "Download ZIP" has no .git: the fork stopped before its first commit."""
     env = _fork_env(tmp_path)
     template = tmp_path / "template-zip"
@@ -342,6 +345,8 @@ def test_fork_from_a_template_that_is_not_a_git_checkout(tmp_path: Path) -> None
         (template / name).parent.mkdir(parents=True, exist_ok=True)
         shutil.copy2(source, template / name, follow_symlinks=False)
     (template / "gptme-contrib").mkdir()
+    if git_init:
+        _git("init", "-q", cwd=template, env=env)
     fork = template / "scripts" / "fork.sh"
     result = _fork(tmp_path, env, "./rover", "Rover", fork=fork)
     assert result.returncode == 0, result.stdout + result.stderr
@@ -411,7 +416,7 @@ def test_fork_fails_when_git_refuses_source_checkout(tmp_path: Path) -> None:
     shim.write_text(
         f"#!/bin/sh\n"
         f'case "$*" in\n'
-        f'  *"ls-files --error-unmatch"*) echo "fatal: detected dubious ownership" >&2; exit 128 ;;\n'
+        f'  *ls-files*) echo "fatal: detected dubious ownership" >&2; exit 128 ;;\n'
         f"esac\n"
         f'exec "{real_git}" "$@"\n'
     )
@@ -421,3 +426,5 @@ def test_fork_fails_when_git_refuses_source_checkout(tmp_path: Path) -> None:
     result = _fork(tmp_path, env, "./rover", "Rover")
     assert result.returncode != 0
     assert "ownership" in result.stderr
+    # Nothing half-made is left behind: a second try would refuse the directory
+    assert not (tmp_path / "work" / "rover").exists()
