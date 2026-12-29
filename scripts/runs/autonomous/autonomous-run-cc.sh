@@ -389,6 +389,10 @@ print(json.dumps(cause, sort_keys=True))
     fi
 else
     log "AGENT_SESSION_IDENTITY=0 — skipping session identity wiring"
+    # The commit hook also reads the launcher's own id, here and in the
+    # environment of parent processes, so tell it to add no trailer at all.
+    unset AGENT_SESSION_ID AGENT_SESSION_LABEL
+    export AGENT_SESSION_TRAILER=0
 fi
 
 # Reserve a unique journal even when identity linking is disabled. Keep an

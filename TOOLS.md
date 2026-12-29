@@ -122,6 +122,7 @@ pre-commit run ruff-format --all-files
 pre-commit run mypy --all-files
 ```
 
+<!--autonomous-->
 ## Autonomous Operation
 
 ```bash
@@ -136,6 +137,7 @@ FORCE_SESSION=1 ./scripts/runs/autonomous/autonomous-run-cc.sh
 ./scripts/build-system-prompt.sh
 ```
 
+<!--/autonomous-->
 ## Template Management
 
 ```bash

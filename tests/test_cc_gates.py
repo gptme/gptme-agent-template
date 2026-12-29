@@ -111,7 +111,7 @@ def _capture_session(tmp_path: Path, env_extra: dict[str, str]) -> dict:
         "from pathlib import Path\n"
         "keys = ('AGENT_SESSION_ID', 'GIT_COMMITTER_SESSION_ID', "
         "'AGENT_JOURNAL_PATH', 'AGENT_SESSION_LABEL', 'AGENT_DISPATCH_KIND', "
-        "'AGENT_DISPATCH_CAUSE')\n"
+        "'AGENT_DISPATCH_CAUSE', 'AGENT_SESSION_TRAILER')\n"
         "capture = {key: os.environ.get(key) for key in keys}\n"
         "capture['args'] = sys.argv[1:]\n"
         "Path(os.environ['HOME'], 'session.json').write_text(json.dumps(capture))\n"
@@ -144,10 +144,15 @@ def test_identity_opt_out_clears_inherited_commit_trailer(tmp_path: Path) -> Non
         {
             "AGENT_SESSION_IDENTITY": "0",
             "GIT_COMMITTER_SESSION_ID": "11111111-1111-4111-8111-111111111111",
+            "AGENT_SESSION_ID": "11111111-1111-4111-8111-111111111111",
+            "AGENT_SESSION_LABEL": "1111",
         },
     )
     assert "--session-id" not in captured["args"]
     assert captured["GIT_COMMITTER_SESSION_ID"] is None
+    assert captured["AGENT_SESSION_ID"] is None
+    assert captured["AGENT_SESSION_LABEL"] is None
+    assert captured["AGENT_SESSION_TRAILER"] == "0"
 
 
 def test_journal_path_is_reserved_and_in_prompt(tmp_path: Path) -> None:

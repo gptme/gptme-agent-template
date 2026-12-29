@@ -219,7 +219,7 @@ gptodo is one well-integrated option, not a requirement. You can track work in G
 
 1. **Context**: `scripts/context.sh` is a symlink into the gptme-contrib submodule that runs `gptodo status --compact`. Replace the symlink with your own script, or point `context_cmd` in [`gptme.toml`](./gptme.toml) at one, that prints your open work.
 2. **Pre-commit**: remove or replace the single `validate-task-frontmatter` hook in `.pre-commit-config.yaml` if you no longer keep tasks in `tasks/`. Leaving it enabled retains the `uv` and pinned gptodo setup requirements described above, even if you do not install the global CLI.
-3. **Workflow**: update the `tracker` block and the Phase 2 selection commands in [`WORKFLOW.md`](./WORKFLOW.md), and the task-selection steps in the prompts inside `scripts/runs/autonomous/autonomous-run.sh` and `autonomous-run-cc.sh`.
+3. **Workflow**: update the `tracker` block and the Phase 2 selection commands in [`WORKFLOW.md`](./WORKFLOW.md)<!--autonomous-->, and the task-selection steps in the prompts inside `scripts/runs/autonomous/autonomous-run.sh` and `autonomous-run-cc.sh`<!--/autonomous-->.
 4. **Docs the agent reads**: this file and [`TOOLS.md`](./TOOLS.md) are included in every session via `gptme.toml`, and [`AGENTS.md`](./AGENTS.md) is read by other harnesses. Rewrite their task sections so the agent calls your tool instead of `gptodo`.
 
 gptodo can also sit alongside an external tracker: `gptodo import --source github` and `--source linear` create task files from issues, and `gptodo sync` compares task states with linked GitHub issues.

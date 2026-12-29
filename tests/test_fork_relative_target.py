@@ -250,7 +250,7 @@ def test_fork_gptodo_ignores_callers_tasks_dir(tmp_path: Path) -> None:
         (("--minimal", "--with-autonomous"), True),
     ],
 )
-def test_tools_link_matches_agent_msg_docs(
+def test_docs_name_autonomous_scripts_only_when_included(
     tmp_path: Path, options: tuple[str, ...], included: bool
 ) -> None:
     env = _fork_env(tmp_path)
@@ -262,8 +262,11 @@ def test_tools_link_matches_agent_msg_docs(
     assert (target / docs_path).is_file() == included
     tools = (target / "TOOLS.md").read_text()
     assert (f"]({docs_path})" in tools) == included
-    # The template's block markers are for fork.sh, not for the new agent.
-    assert "autonomous-->" not in tools
+    for doc in ("README.md", "TOOLS.md", "TASKS.md"):
+        text = (target / doc).read_text()
+        assert ("autonomous-run.sh" in text) == included, doc
+        # The template's block markers are for fork.sh, not for the new agent.
+        assert "autonomous-->" not in text, doc
 
 
 def test_fork_links_every_contrib_hook(tmp_path: Path) -> None:
