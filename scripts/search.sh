@@ -14,9 +14,9 @@ if [ -z "$QUERY" ]; then
 fi
 
 # For each matching file
-git grep -lz -e "$QUERY" | while IFS= read -r -d '' file; do
+git grep -Ilz -e "$QUERY" | while IFS= read -r -d '' file; do
     # Get the matching line numbers
-    line_nums=$(git --literal-pathspecs grep -hn -e "$QUERY" -- "$file" | cut -d: -f1)
+    line_nums=$(git --literal-pathspecs grep -Ihn -e "$QUERY" -- "$file" | cut -d: -f1)
 
     # For each match in the file
     while read -r line_num; do

@@ -37,3 +37,20 @@ class SearchTest(unittest.TestCase):
                     result.stdout,
                     f"```{name}:1-3\nbefore\nneedle: here\nafter\n```\n\n",
                 )
+
+    def test_binary_file_is_skipped(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            subprocess.run(["git", "init", "-q"], cwd=root, check=True)
+            (root / "a.bin").write_bytes(b"needle\x00binary")
+            (root / "z.md").write_text("needle\n")
+            subprocess.run(["git", "add", "--", "a.bin", "z.md"], cwd=root, check=True)
+            result = subprocess.run(
+                ["bash", str(SEARCH), "needle"],
+                cwd=root,
+                capture_output=True,
+                text=True,
+            )
+            self.assertEqual(result.returncode, 0, result.stderr)
+            self.assertEqual(result.stderr, "")
+            self.assertEqual(result.stdout, "```z.md:1\nneedle\n```\n\n")
