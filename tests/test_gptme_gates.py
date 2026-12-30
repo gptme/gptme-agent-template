@@ -679,8 +679,8 @@ def test_machine_without_python3(tmp_path: Path) -> None:
     marker = _setup_workspace(tmp_path)
     _write_session_gate(tmp_path, 1)
     bin_dir = tmp_path / "bin"
-    for directory in ("/bin", "/usr/bin"):
-        for tool in Path(directory).iterdir():
+    for directory in os.environ["PATH"].split(os.pathsep):
+        for tool in Path(directory).iterdir() if os.path.isdir(directory) else ():
             link = bin_dir / tool.name
             # Without uuidgen as on a small server: the runner then asks python3.
             if (
@@ -688,13 +688,12 @@ def test_machine_without_python3(tmp_path: Path) -> None:
                 and not link.is_symlink()
                 and not link.exists()
             ):
-                link.symlink_to(tool)
-    venv = tmp_path / "gptme-venv" / "bin"
+                link.symlink_to(tool.absolute())
+    venv = tmp_path / "home of ann" / "gptme" / "bin"  # a space is fine
     venv.mkdir(parents=True)
-    (venv / "python").symlink_to("/bin/bash")  # the gptme stub is a bash script
     (venv / "python3").symlink_to(sys.executable)
-    gptme = bin_dir / "gptme"
-    gptme.write_text(gptme.read_text().replace("#!/bin/bash", f"#!{venv}/python"))
+    (bin_dir / "gptme").rename(venv / "gptme")
+    (bin_dir / "gptme").symlink_to(venv / "gptme")
 
     result = _run(tmp_path, {"PATH": str(bin_dir)})
     assert result.returncode == 0, result.stdout + result.stderr

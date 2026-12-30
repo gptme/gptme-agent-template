@@ -323,19 +323,18 @@ def test_machine_without_python3(tmp_path: Path, with_gptme: bool) -> None:
     env = _fork_env(tmp_path)
     tools = tmp_path / "tools"
     tools.mkdir()
-    for directory in ("/bin", "/usr/bin"):
-        for tool in Path(directory).iterdir():
+    for directory in os.environ["PATH"].split(os.pathsep):
+        for tool in Path(directory).iterdir() if os.path.isdir(directory) else ():
             link = tools / tool.name
-            if not tool.name.startswith("python") and not link.is_symlink():
-                link.symlink_to(tool)
+            if not tool.name.startswith(("python", "gptme")) and not link.is_symlink():
+                link.symlink_to(tool.absolute())
     if with_gptme:
-        venv = tmp_path / "gptme-venv" / "bin"
+        venv = tmp_path / "home of ann" / "gptme" / "bin"  # a space is fine
         venv.mkdir(parents=True)
-        for name in ("python", "python3"):
-            (venv / name).symlink_to(sys.executable)
-        (tools / "gptme").unlink(missing_ok=True)
-        (tools / "gptme").write_text(f"#!{venv}/python\n")
-        (tools / "gptme").chmod(0o755)
+        (venv / "python3").symlink_to(sys.executable)
+        (venv / "gptme").write_text("#!/bin/sh\n")
+        (venv / "gptme").chmod(0o755)
+        (tools / "gptme").symlink_to(venv / "gptme")
     env["PATH"] = f"{tmp_path / 'stub-bin'}{os.pathsep}{tools}"
     assert shutil.which("python3", path=env["PATH"]) is None
 
