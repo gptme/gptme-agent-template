@@ -10,6 +10,7 @@ import os
 import re
 import shutil
 import subprocess
+import sys
 from pathlib import Path
 
 import pytest
@@ -313,6 +314,38 @@ def test_dash_name_from_the_directory_does_not_blame_an_option(tmp_path: Path) -
     assert "options go before" not in result.stderr
     assert "pass a name as the second argument" in result.stderr
     assert not list((tmp_path / "work").iterdir()), "left something behind"
+
+
+@pytest.mark.parametrize("with_gptme", [True, False])
+def test_machine_without_python3(tmp_path: Path, with_gptme: bool) -> None:
+    """uv installs gptme with a Python of its own. fork.sh called python3 to print
+    a path after the commit, so `gptme-agent create` failed and removed it all."""
+    env = _fork_env(tmp_path)
+    tools = tmp_path / "tools"
+    tools.mkdir()
+    for directory in ("/bin", "/usr/bin"):
+        for tool in Path(directory).iterdir():
+            link = tools / tool.name
+            if not tool.name.startswith("python") and not link.is_symlink():
+                link.symlink_to(tool)
+    if with_gptme:
+        venv = tmp_path / "gptme-venv" / "bin"
+        venv.mkdir(parents=True)
+        for name in ("python", "python3"):
+            (venv / name).symlink_to(sys.executable)
+        (tools / "gptme").unlink(missing_ok=True)
+        (tools / "gptme").write_text(f"#!{venv}/python\n")
+        (tools / "gptme").chmod(0o755)
+    env["PATH"] = f"{tmp_path / 'stub-bin'}{os.pathsep}{tools}"
+    assert shutil.which("python3", path=env["PATH"]) is None
+
+    result = _fork(tmp_path, env, "./rover", "Rover")
+    assert result.returncode == 0, result.stdout + result.stderr
+    shown = "rover" if with_gptme else "./rover"
+    assert f"1. cd {shown}\n" in result.stdout
+    # The link for Claude Code's memory needs python3 too.
+    links = list((Path(env["HOME"]) / ".claude").glob("projects/*/memory"))
+    assert bool(links) == with_gptme
 
 
 def test_target_path_with_an_apostrophe(tmp_path: Path) -> None:

@@ -6,6 +6,19 @@
 # `timeout` and `flock` are missing, and `date -d`, `date --iso` and a `mktemp`
 # template that doesn't end in Xs don't work. tests/mac/run-tests.sh checks it.
 
+# The scripts need python3, but a machine where uv installed gptme may have none.
+# gptme then runs on a Python of its own, named in the first line of its command:
+# put that directory last on the PATH, so that anything installed here still wins.
+if ! command -v python3 >/dev/null 2>&1 && command -v gptme >/dev/null 2>&1; then
+    gptme_python=""
+    IFS= read -r gptme_python <"$(command -v gptme)" || true
+    gptme_python="${gptme_python#\#!}"
+    if [ -x "${gptme_python%/*}/python3" ]; then
+        export PATH="$PATH:${gptme_python%/*}"
+    fi
+    unset gptme_python
+fi
+
 lowercase() {
     printf '%s' "$1" | tr '[:upper:]' '[:lower:]'
 }
