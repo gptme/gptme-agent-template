@@ -58,7 +58,8 @@ Edit the prompt template in your chosen script to:
 ### 3. Test Manually
 
 The Claude Code backend takes a lock with `python3`, so that must be on the `PATH`
-of whatever starts it. For a systemd service, check the `PATH` set in the unit,
+of whatever starts it. Where there is no `python3`, the scripts use the one that `uv`
+or `pipx` installed gptme with. For a systemd service, check the `PATH` set in the unit,
 not just your interactive shell. If the lock can't be taken, `autonomous-run-cc.sh`
 exits with an error before launching, even with `FORCE_SESSION=1`.
 

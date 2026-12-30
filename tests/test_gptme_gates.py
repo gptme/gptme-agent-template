@@ -14,6 +14,7 @@ import re
 import shutil
 import stat
 import subprocess
+import sys
 from pathlib import Path
 
 import pytest
@@ -670,3 +671,31 @@ def test_requested_run_skips_the_gate_once(tmp_path: Path) -> None:
     marker.unlink()
     assert _run(tmp_path).returncode == 0
     assert not marker.exists(), "a later scheduled run skipped the gate too"
+
+
+def test_machine_without_python3(tmp_path: Path) -> None:
+    """uv installs gptme with a Python of its own. Every scheduled run there ended
+    with "python3: command not found" before the session."""
+    marker = _setup_workspace(tmp_path)
+    _write_session_gate(tmp_path, 1)
+    bin_dir = tmp_path / "bin"
+    for directory in os.environ["PATH"].split(os.pathsep):
+        for tool in Path(directory).iterdir() if os.path.isdir(directory) else ():
+            link = bin_dir / tool.name
+            # Without uuidgen as on a small server: the runner then asks python3.
+            if (
+                not tool.name.startswith(("python", "uuidgen"))
+                and not link.is_symlink()
+                and not link.exists()
+            ):
+                link.symlink_to(tool.absolute())
+    venv = tmp_path / "home of ann" / "gptme" / "bin"  # a space is fine
+    venv.mkdir(parents=True)
+    (venv / "python3").symlink_to(sys.executable)
+    (bin_dir / "gptme").rename(venv / "gptme")
+    (bin_dir / "gptme").symlink_to(venv / "gptme")
+
+    result = _run(tmp_path, {"PATH": str(bin_dir)})
+    assert result.returncode == 0, result.stdout + result.stderr
+    assert "python3: command not found" not in result.stderr
+    assert marker.exists()

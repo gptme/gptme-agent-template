@@ -129,6 +129,9 @@ fi
 
 # Get the directory containing this script
 SOURCE_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
+# Finds the Python that gptme brought along, on a machine without python3.
+# shellcheck source=scripts/lib/portable.sh disable=SC1091
+. "$SOURCE_DIR/scripts/lib/portable.sh"
 TARGET_DIR="$1"
 
 # If target starts with ~, expand it
@@ -536,8 +539,13 @@ fi
 # the explicit pre-commit run above already handled formatting)
 (cd "${TARGET_DIR}" && git commit --no-verify -m "feat: initialize ${NEW_AGENT} agent workspace")
 
-# Make the target directory relative to the current directory (prettier output)
-TARGET_DIR_RELATIVE=$(python3 -c 'import os, shlex, sys; print(shlex.quote(os.path.relpath(sys.argv[1], sys.argv[2])))' "${TARGET_DIR}" "$(pwd)")
+# Make the target directory relative to the current directory (prettier output).
+# The workspace is finished here: without python3, print the path as it was given.
+if command -v python3 >/dev/null 2>&1; then
+    TARGET_DIR_RELATIVE=$(python3 -c 'import os, shlex, sys; print(shlex.quote(os.path.relpath(sys.argv[1], sys.argv[2])))' "${TARGET_DIR}" "$(pwd)")
+else
+    TARGET_DIR_RELATIVE=$(printf '%q' "${TARGET_DIR}")
+fi
 
 # Build success message
 EXTRAS_MSG=""

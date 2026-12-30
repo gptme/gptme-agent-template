@@ -10,6 +10,7 @@ import os
 import re
 import shutil
 import subprocess
+import sys
 from pathlib import Path
 
 import pytest
@@ -327,6 +328,37 @@ def test_dash_name_from_the_directory_does_not_blame_an_option(tmp_path: Path) -
     assert "options go before" not in result.stderr
     assert "pass a name as the second argument" in result.stderr
     assert not list((tmp_path / "work").iterdir()), "left something behind"
+
+
+@pytest.mark.parametrize("with_gptme", [True, False])
+def test_machine_without_python3(tmp_path: Path, with_gptme: bool) -> None:
+    """uv installs gptme with a Python of its own. fork.sh called python3 to print
+    a path after the commit, so `gptme-agent create` failed and removed it all."""
+    env = _fork_env(tmp_path)
+    tools = tmp_path / "tools"
+    tools.mkdir()
+    for directory in os.environ["PATH"].split(os.pathsep):
+        for tool in Path(directory).iterdir() if os.path.isdir(directory) else ():
+            link = tools / tool.name
+            if not tool.name.startswith(("python", "gptme")) and not link.is_symlink():
+                link.symlink_to(tool.absolute())
+    if with_gptme:
+        venv = tmp_path / "home of ann" / "gptme" / "bin"  # a space is fine
+        venv.mkdir(parents=True)
+        (venv / "python3").symlink_to(sys.executable)
+        (venv / "gptme").write_text("#!/bin/sh\n")
+        (venv / "gptme").chmod(0o755)
+        (tools / "gptme").symlink_to(venv / "gptme")
+    env["PATH"] = f"{tmp_path / 'stub-bin'}{os.pathsep}{tools}"
+    assert shutil.which("python3", path=env["PATH"]) is None
+
+    result = _fork(tmp_path, env, "./rover", "Rover")
+    assert result.returncode == 0, result.stdout + result.stderr
+    shown = "rover" if with_gptme else "./rover"
+    assert f"1. cd {shown}\n" in result.stdout
+    # The link for Claude Code's memory needs python3 too.
+    links = list((Path(env["HOME"]) / ".claude").glob("projects/*/memory"))
+    assert bool(links) == with_gptme
 
 
 def test_target_path_with_an_apostrophe(tmp_path: Path) -> None:
