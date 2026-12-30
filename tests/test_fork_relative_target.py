@@ -140,21 +140,35 @@ def test_fork_gets_every_lesson_of_the_template(tmp_path: Path) -> None:
             assert linked.is_symlink() or linked.exists(), f"{path} links to {link}"
 
 
-@pytest.mark.parametrize("has_git", [True, False], ids=["checkout", "archive"])
-def test_untracked_files_do_not_reach_the_fork(tmp_path: Path, has_git: bool) -> None:
+@pytest.mark.parametrize(
+    "layout", ["checkout", "archive", "tracked-subdirectory", "symlinked-subdirectory"]
+)
+def test_untracked_files_do_not_reach_the_fork(tmp_path: Path, layout: str) -> None:
     """Drafts in the template checkout were copied and committed in new agents."""
     env = _fork_env(tmp_path)
     template = tmp_path / "template"
     _git("clone", "-q", str(TEMPLATE), str(template), cwd=tmp_path, env=env)
     shutil.copy(FORK, template / "scripts" / "fork.sh")
-    if not has_git:
-        # Unpacked inside some other repo, which tracks none of it.
+    if layout != "checkout":
+        # An archive or a vendored template inside an enclosing repository.
         shutil.rmtree(template / ".git")
         _git("init", "-q", cwd=tmp_path, env=env)
+        if layout != "archive":
+            _git("add", "template", cwd=tmp_path, env=env)
+    has_git = layout != "archive"
     drafts = ["lessons/tools/draft.md", "scripts/old/try me.sh", "docs/café.md"]
     for draft in drafts:
         (template / draft).parent.mkdir(exist_ok=True)
         (template / draft).write_text("draft\n")
+    if layout == "symlinked-subdirectory":
+        parent = tmp_path / "vendor"
+        parent.mkdir()
+        (tmp_path / ".git").rename(parent / ".git")
+        template = template.rename(parent / "template")
+        alias = tmp_path / "work" / "template-link"
+        alias.parent.mkdir()
+        alias.symlink_to(template, target_is_directory=True)
+        template = alias
     result = _fork(
         tmp_path, env, "./rover", "Rover", fork=template / "scripts" / "fork.sh"
     )
@@ -334,7 +348,10 @@ def test_target_path_with_an_apostrophe(tmp_path: Path) -> None:
     assert Path(where) == (tmp_path / "work" / "o'brien-agent").resolve()
 
 
-def test_fork_from_a_template_that_is_not_a_git_checkout(tmp_path: Path) -> None:
+@pytest.mark.parametrize("git_init", [False, True], ids=["archive", "git-init"])
+def test_fork_from_a_template_that_is_not_a_git_checkout(
+    tmp_path: Path, git_init: bool
+) -> None:
     """GitHub's "Download ZIP" has no .git: the fork stopped before its first commit."""
     env = _fork_env(tmp_path)
     template = tmp_path / "template-zip"
@@ -345,11 +362,79 @@ def test_fork_from_a_template_that_is_not_a_git_checkout(tmp_path: Path) -> None
         (template / name).parent.mkdir(parents=True, exist_ok=True)
         shutil.copy2(source, template / name, follow_symlinks=False)
     (template / "gptme-contrib").mkdir()
+    if git_init:
+        _git("init", "-q", cwd=template, env=env)
     fork = template / "scripts" / "fork.sh"
     result = _fork(tmp_path, env, "./rover", "Rover", fork=fork)
     assert result.returncode == 0, result.stdout + result.stderr
     target = tmp_path / "work" / "rover"
     assert _git("rev-list", "--count", "HEAD", cwd=target, env=env).strip() == "1"
+
+
+def test_fork_archive_below_git_discovery_ceiling(tmp_path: Path) -> None:
+    """An unrelated parent checkout beyond Git's ceiling is not the template."""
+    env = _fork_env(tmp_path)
+    template = tmp_path / "template"
+    _git("clone", "-q", str(TEMPLATE), str(template), cwd=tmp_path, env=env)
+    shutil.copy(FORK, template / "scripts" / "fork.sh")
+    shutil.rmtree(template / ".git")
+    _git("init", "-q", cwd=tmp_path, env=env)
+    env["GIT_CEILING_DIRECTORIES"] = str(tmp_path)
+    result = _fork(
+        tmp_path, env, "./rover", "Rover", fork=template / "scripts" / "fork.sh"
+    )
+    assert result.returncode == 0, result.stdout + result.stderr
+    target = tmp_path / "work" / "rover"
+    assert _git("rev-list", "--count", "HEAD", cwd=target, env=env).strip() == "1"
+
+
+@pytest.mark.parametrize("layout", ["archive", "git-init", "checkout"])
+def test_git_warnings_do_not_change_what_is_copied(tmp_path: Path, layout: str) -> None:
+    """A warning on stderr made an archive look tracked: its files were dropped."""
+    env = _fork_env(tmp_path)
+    template = tmp_path / "template"
+    _git("clone", "-q", str(TEMPLATE), str(template), cwd=tmp_path, env=env)
+    shutil.copy(FORK, template / "scripts" / "fork.sh")
+    if layout != "checkout":
+        shutil.rmtree(template / ".git")
+    if layout == "git-init":
+        _git("init", "-q", cwd=template, env=env)
+    (template / "docs" / "draft.md").write_text("draft\n")
+    real_git = shutil.which("git")
+    assert real_git is not None
+    noisy_bin = tmp_path / "noisy-bin"
+    noisy_bin.mkdir()
+    (noisy_bin / "git").write_text(
+        f'#!/bin/sh\necho "warning: noise" >&2\nexec "{real_git}" "$@"\n'
+    )
+    (noisy_bin / "git").chmod(0o755)
+    env["PATH"] = f"{noisy_bin}{os.pathsep}{env['PATH']}"
+    result = _fork(
+        tmp_path, env, "./rover", "Rover", fork=template / "scripts" / "fork.sh"
+    )
+    assert result.returncode == 0, result.stdout + result.stderr
+    docs = tmp_path / "work" / "rover" / "docs"
+    assert (docs / "operating-an-agent.md").is_file()
+    assert (docs / "draft.md").exists() == (layout != "checkout")
+
+
+def test_fork_rejects_a_broken_source_gitfile(tmp_path: Path) -> None:
+    """A broken checkout marker must not silently enable copying local drafts."""
+    env = _fork_env(tmp_path)
+    template = tmp_path / "template"
+    _git("clone", "-q", str(TEMPLATE), str(template), cwd=tmp_path, env=env)
+    shutil.copy(FORK, template / "scripts" / "fork.sh")
+    shutil.rmtree(template / ".git")
+    (template / ".git").write_text("gitdir: ../missing-checkout\n")
+    result = _fork(
+        tmp_path, env, "./rover", "Rover", fork=template / "scripts" / "fork.sh"
+    )
+    assert result.returncode != 0
+    # git's own reason is passed on. Its wording, and whether it names the target
+    # or the gitfile, depends on the git version.
+    assert result.stderr.startswith("fatal: "), result.stderr
+    assert "git cannot read the template" in result.stderr
+    assert not (tmp_path / "work" / "rover").exists()
 
 
 def test_links_to_the_template_repository_survive_the_rename(tmp_path: Path) -> None:
@@ -384,3 +469,67 @@ def test_next_steps_work_from_a_symlinked_directory(tmp_path: Path) -> None:
     )
     assert result.returncode == 0, result.stdout + result.stderr
     assert re.search(r"^1\. cd rover$", result.stdout, re.MULTILINE), result.stdout
+
+
+def test_fork_copies_systemd_units_and_allows_messages_dir(tmp_path: Path) -> None:
+    env = _fork_env(tmp_path)
+    result = _fork(tmp_path, env, "./rover", "Rover")
+    assert result.returncode == 0, result.stdout + result.stderr
+    target = tmp_path / "work" / "rover"
+    systemd_dir = target / "dotfiles" / ".config" / "systemd" / "user"
+    for unit in (
+        "agent-commit-memory.service.example",
+        "agent-commit-memory.timer.example",
+        "agent-msg-run.path.example",
+        "agent-msg-run.service.example",
+        "agent-msg-run.timer.example",
+    ):
+        assert (systemd_dir / unit).is_file(), f"missing {unit}"
+    allowlist = (target / ".github" / "root-structure-allowlist.yaml").read_text()
+    assert re.search(r"^\s*-\s+messages\b", allowlist, re.MULTILINE)
+
+
+@pytest.mark.parametrize(
+    "layout", ["checkout", "tracked-subdirectory", "symlinked-subdirectory"]
+)
+def test_fork_fails_when_git_refuses_source_checkout(
+    tmp_path: Path, layout: str
+) -> None:
+    env = _fork_env(tmp_path)
+    template = tmp_path / "template"
+    _git("clone", "-q", str(TEMPLATE), str(template), cwd=tmp_path, env=env)
+    shutil.copy(FORK, template / "scripts" / "fork.sh")
+    if layout != "checkout":
+        shutil.rmtree(template / ".git")
+        parent = tmp_path / "vendor"
+        parent.mkdir()
+        template = template.rename(parent / "template")
+        _git("init", "-q", cwd=parent, env=env)
+        _git("add", "template", cwd=parent, env=env)
+    if layout == "symlinked-subdirectory":
+        alias = tmp_path / "work" / "template-link"
+        alias.parent.mkdir()
+        alias.symlink_to(template, target_is_directory=True)
+        template = alias
+    bad_bin = tmp_path / "badbin"
+    bad_bin.mkdir()
+    real_git = shutil.which("git")
+    assert real_git is not None
+    shim = bad_bin / "git"
+    shim.write_text(
+        f"#!/bin/sh\n"
+        f'case "$*" in\n'
+        f'  *ls-files*) echo "fatal: detected dubious ownership" >&2; exit 128 ;;\n'
+        f"esac\n"
+        f'exec "{real_git}" "$@"\n'
+    )
+    shim.chmod(0o755)
+    env["PATH"] = f"{bad_bin}:{env['PATH']}"
+
+    result = _fork(
+        tmp_path, env, "./rover", "Rover", fork=template / "scripts" / "fork.sh"
+    )
+    assert result.returncode != 0
+    assert "ownership" in result.stderr
+    # Nothing half-made is left behind: a second try would refuse the directory
+    assert not (tmp_path / "work" / "rover").exists()

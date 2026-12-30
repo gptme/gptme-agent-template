@@ -162,6 +162,34 @@ if [[ "$NEW_AGENT" == -* ]]; then
     echo "Error: invalid agent name '$NEW_AGENT': must not start with '-' ($hint)" >&2
     exit 1
 fi
+# Whether git tracks the template, see drop_untracked. Empty for an unpacked
+# archive, also after "git init" in it. When git refuses to read the checkout
+# (e.g. another user owns it), stop before anything is created: drafts could not
+# be told from template files.
+# Let Git discover the checkout: it follows physical parents, mount boundaries
+# and GIT_CEILING_DIRECTORIES. Only its explicit "no repository" result means an
+# archive; ownership/permission errors and broken gitfiles must still stop us.
+# Pin the diagnostic language for this check only, not for the rest of the fork.
+if ! SOURCE_TRACKED=$(LC_ALL=C git -C "$SOURCE_DIR" ls-files -- scripts/fork.sh 2>&1); then
+    case "$SOURCE_TRACKED" in
+        *'fatal: not a git repository (or any of the parent directories): .git'*|\
+        *'fatal: not a git repository (or any parent up to mount point '*)
+            SOURCE_TRACKED=""
+            ;;
+        *)
+            printf '%s\n' "$SOURCE_TRACKED" >&2
+            echo "Error: git cannot read the template in $SOURCE_DIR (see its message above)" >&2
+            exit 1
+            ;;
+    esac
+fi
+# The output can also hold warnings or GIT_TRACE lines: only the path itself on a
+# line means tracked, or every file of an archive would be dropped as a draft.
+case $'\n'"$SOURCE_TRACKED"$'\n' in
+    *$'\nscripts/fork.sh\n'*) ;;
+    *) SOURCE_TRACKED="" ;;
+esac
+
 # Create parent directories if needed
 mkdir -p "$(dirname "$TARGET_DIR")"
 
@@ -194,7 +222,7 @@ echo "Copying core files..."
 # template: drafts, editor backups, local settings. The new agent would commit them.
 # In an unpacked archive git tracks nothing (not even this script), so keep all.
 function drop_untracked() {
-    git -C "$SOURCE_DIR" ls-files --error-unmatch scripts/fork.sh >/dev/null 2>&1 || return 0
+    [ -n "$SOURCE_TRACKED" ] || return 0
     git -C "$SOURCE_DIR" ls-files -z --others -- "$1" | while IFS= read -r -d '' file; do
         rm -rf "${TARGET_DIR:?}/$file"
     done
@@ -252,6 +280,8 @@ function copy_files() {
 
 # Core documentation and configuration (always included)
 copy_file README.md
+# Systemd unit examples referenced by AGENTS.md and scripts/runs/agent-msg/README.md
+copy_file dotfiles/.config/systemd/user
 # The README links to docs/operating-an-agent.md; copy the docs directory too
 # so the link resolves in forked workspaces.
 copy_file docs

@@ -39,6 +39,7 @@ allowed_entries:
   - knowledge
   - lessons
   - memory
+  - messages  # Inter-agent messages and no-reply-subject-patterns (see TOOLS.md)
   - people
   - projects
   - scripts
