@@ -109,6 +109,7 @@ The template keeps being repaired. To bring its repairs into this agent, run fro
 
 ```sh
 scripts/update-from-template.sh            # add --dry-run to only see what would change
+scripts/update-from-template.sh --safe-only  # take additions and untouched files first; defer owner-modified files
 ```
 
 A plain `git merge` of the template does not work: the agent's history starts on its own, and fork.sh renamed and trimmed what it copied. The script runs fork.sh twice instead, at the revision this agent was made from and at the new one, with this agent's name and options, and merges file by file:

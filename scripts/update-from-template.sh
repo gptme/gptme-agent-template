@@ -20,7 +20,7 @@ set -euo pipefail
 
 usage() {
     cat <<'EOF'
-Usage: scripts/update-from-template.sh [--from REV|YYYY-MM[-DD]] [--to REV] [--template URL|DIR] [--dry-run]
+Usage: scripts/update-from-template.sh [--from REV|YYYY-MM[-DD]] [--to REV] [--template URL|DIR] [--safe-only] [--dry-run]
 
   --from      revision the agent was made from, only needed when
               .template-origin is missing; a day or month picks the template
@@ -28,16 +28,20 @@ Usage: scripts/update-from-template.sh [--from REV|YYYY-MM[-DD]] [--to REV] [--t
   --to        template revision to update to (default: its default branch)
   --template  template repository (default: url= in .template-origin, else
               the template on GitHub)
+  --safe-only take only additions and untouched-file repairs; leave
+              owner-modified files byte-identical and record their merge base
+              in .template-origin for a later ordinary update
   --dry-run   show what would change, write nothing
 EOF
 }
 
-FROM="" TO="HEAD" TEMPLATE="" TEMPLATE_ARG="" DRY_RUN=false
+FROM="" TO="HEAD" TEMPLATE="" TEMPLATE_ARG="" SAFE_ONLY=false DRY_RUN=false
 while [[ $# -gt 0 ]]; do
     case $1 in
         --from) FROM="$2"; shift 2 ;;
         --to) TO="$2"; shift 2 ;;
         --template) TEMPLATE="$2"; TEMPLATE_ARG="$2"; shift 2 ;;
+        --safe-only) SAFE_ONLY=true; shift ;;
         --dry-run) DRY_RUN=true; shift ;;
         -h|--help) usage; exit 0 ;;
         *) echo "Unknown argument: $1" >&2; usage >&2; exit 1 ;;
@@ -156,11 +160,53 @@ if [ -z "$NEW_REV" ]; then
     echo "Error: the template has no revision '$TO'" >&2
     exit 1
 fi
-if [ "$OLD_REV" = "$NEW_REV" ]; then
+# Deferred entries from an earlier --safe-only run: each line is
+# deferred=<base-rev>:<repo-relative-path> so a later ordinary update
+# still merges from the file's original base.
+PRIOR_DEFERRED=()
+EXTRA_BASES=()
+if [ -f "$ORIGIN_FILE" ]; then
+    while IFS= read -r entry; do
+        [ -n "$entry" ] || continue
+        PRIOR_DEFERRED+=("$entry")
+    done < <(sed -n 's/^deferred=//p' "$ORIGIN_FILE")
+fi
+prior_deferred_base() {
+    local target="$1" entry
+    for entry in ${PRIOR_DEFERRED[@]+"${PRIOR_DEFERRED[@]}"}; do
+        if [ "${entry#*:}" = "$target" ]; then
+            printf '%s' "${entry%%:*}"
+            return 0
+        fi
+    done
+    return 1
+}
+add_extra_base() {
+    local rev="$1" b
+    [ "$rev" = "$OLD_REV" ] && return 0
+    for b in ${EXTRA_BASES[@]+"${EXTRA_BASES[@]}"}; do
+        [ "$b" = "$rev" ] && return 0
+    done
+    EXTRA_BASES+=("$rev")
+}
+
+if [ "$OLD_REV" = "$NEW_REV" ] && [ ${#PRIOR_DEFERRED[@]} -eq 0 ]; then
     echo "Already at template revision ${NEW_REV:0:7}."
     exit 0
 fi
-echo "Updating '$NAME' from template ${OLD_REV:0:7} to ${NEW_REV:0:7} (options: ${OPTIONS[*]:-none})"
+for entry in ${PRIOR_DEFERRED[@]+"${PRIOR_DEFERRED[@]}"}; do
+    base_rev="${entry%%:*}"
+    if ! tgit cat-file -e "$base_rev^{commit}" 2>/dev/null; then
+        echo "Error: the template has no deferred base revision '$base_rev' (from $ORIGIN_FILE)" >&2
+        exit 1
+    fi
+    add_extra_base "$base_rev"
+done
+if [ "$OLD_REV" = "$NEW_REV" ]; then
+    echo "Applying deferred repairs for '$NAME' at template ${NEW_REV:0:7} (options: ${OPTIONS[*]:-none})"
+else
+    echo "Updating '$NAME' from template ${OLD_REV:0:7} to ${NEW_REV:0:7} (options: ${OPTIONS[*]:-none})"
+fi
 
 # A linked worktree or a plain clone has no gptme-contrib checked out. Without it
 # the pin could not follow below, and later updates would not mention it again.
@@ -169,12 +215,13 @@ if ! $DRY_RUN && [ ! -e gptme-contrib/.git ] && [ -n "$(git ls-files -- gptme-co
         || echo "Warning: could not check out gptme-contrib." >&2
 fi
 
-# The renders clone this agent's gptme-contrib, so it has to hold both pins
-# already: fork.sh ignores a failed checkout, and a render that kept the old
-# pin would drop the shared repairs silently. Fetch them before rendering.
+# The renders clone this agent's gptme-contrib, so it has to hold all needed
+# pins already: fork.sh ignores a failed checkout, and a render that kept the
+# old pin would drop the shared repairs silently. Fetch them before rendering.
 if [ -e gptme-contrib/.git ]; then
-    for pin in $(tgit ls-tree "$OLD_REV" gptme-contrib | awk '{print $3}') \
-               $(tgit ls-tree "$NEW_REV" gptme-contrib | awk '{print $3}'); do
+    for rev in "$OLD_REV" "$NEW_REV" ${EXTRA_BASES[@]+"${EXTRA_BASES[@]}"}; do
+        pin="$(tgit ls-tree "$rev" gptme-contrib | awk '{print $3}')"
+        [ -n "$pin" ] || continue
         git -C gptme-contrib cat-file -e "$pin^{commit}" 2>/dev/null && continue
         git -C gptme-contrib fetch --quiet origin "$pin" 2>/dev/null \
             || git -C gptme-contrib fetch --quiet origin 2>/dev/null || true
@@ -214,11 +261,22 @@ render() {
         echo "Warning: the render at ${rev:0:7} kept gptme-contrib ${got:0:7}, not the template's ${pin:0:7}; the pin is followed after the merge instead." >&2
     fi
 }
-echo "Rendering both revisions with fork.sh..."
-render "$OLD_REV" old
+echo "Rendering template revisions with fork.sh..."
 render "$NEW_REV" new
-OLD="$WORK/old/$(basename "$AGENT_DIR")"
 NEW="$WORK/new/$(basename "$AGENT_DIR")"
+if [ "$OLD_REV" = "$NEW_REV" ]; then
+    OLD="$NEW"
+else
+    render "$OLD_REV" old
+    OLD="$WORK/old/$(basename "$AGENT_DIR")"
+fi
+for base_rev in ${EXTRA_BASES[@]+"${EXTRA_BASES[@]}"}; do
+    render "$base_rev" "base-$base_rev"
+done
+base_dir_for_rev() {
+    if [ "$1" = "$OLD_REV" ]; then printf '%s' "$OLD"
+    else printf '%s' "$WORK/base-$1/$(basename "$AGENT_DIR")"; fi
+}
 
 list_files() { (cd "$1" && find . \( -path ./.git -o -path ./gptme-contrib \) -prune -o \( -type f -o -type l \) -print | sed 's|^\./||'); }
 # Same content, kind (file or link, and the link's target) and executable bit:
@@ -257,7 +315,8 @@ blocked_parent() {
     return 1
 }
 merge() {  # three-way merge into the agent's copy
-    local f="$1" base="${2:-$OLD/$1}" label="template ${OLD_REV:0:7}" ok=true rc=0
+    local f="$1" base="${2:-$OLD/$1}" base_rev="${3:-$OLD_REV}" ok=true rc=0
+    local label="template ${base_rev:0:7}"
     git merge-file -p -q -L yours -L "$label" -L "template ${NEW_REV:0:7}" \
         "$f" "$base" "$NEW/$f" > "$WORK/merged" || rc=$?
     # merge-file exits with the number of conflicts, at most 127; above that is
@@ -290,17 +349,25 @@ merge() {  # three-way merge into the agent's copy
     if $ok; then MERGED+=("$f"); else CONFLICTS+=("$f"); fi
 }
 
-UPDATED=() ADDED=() REMOVED=() MERGED=() CONFLICTS=() SKIPPED=() TOUCHED=() REPLACED=()
+UPDATED=() ADDED=() REMOVED=() MERGED=() CONFLICTS=() DEFERRED=() DEFERRED_PATHS=() SKIPPED=() TOUCHED=() REPLACED=()
 while IFS= read -r f; do
     # The setup task is seeded once; an older agent got through setup without it.
     case "$f" in "$ORIGIN_FILE"|tasks/initial-agent-setup.md) continue ;; esac
-    o="$OLD/$f" n="$NEW/$f" a="$f"
+    file_base_rev="$OLD_REV"
+    is_prior_deferred=false
+    if p_rev="$(prior_deferred_base "$f")"; then
+        file_base_rev="$p_rev"
+        is_prior_deferred=true
+    fi
+    o="$(base_dir_for_rev "$file_base_rev")/$f" n="$NEW/$f" a="$f"
     if { [ -e "$a" ] || [ -L "$a" ]; } && git check-ignore -q -- "$f"; then
         SKIPPED+=("$f (ignored local content stays untouched)")
         continue
     fi
     if [ -e "$o" ] || [ -L "$o" ]; then
         { [ -e "$n" ] || [ -L "$n" ]; } && same "$o" "$n" && continue  # template did not change it
+    elif [ ! -e "$n" ] && [ ! -L "$n" ]; then
+        continue  # deferred path absent from both base and new template
     fi
     if blocked_parent "$f"; then
         SKIPPED+=("$f (a directory above it is a link or a file in your agent)")
@@ -314,7 +381,10 @@ while IFS= read -r f; do
             elif [ ! -e "$a" ] && [ ! -L "$a" ]; then SKIPPED+=("$f (you deleted it; the template changed it)")
             elif [ -L "$a" ] || [ -L "$o" ] || [ -L "$n" ] || [ ! -f "$a" ]; then
                 SKIPPED+=("$f (a link both changed; the template's is $(readlink "$n" 2>/dev/null || echo 'a file'))")
-            else merge "$f"
+            elif $SAFE_ONLY; then
+                DEFERRED+=("$file_base_rev:$f")
+                DEFERRED_PATHS+=("$f")
+            else merge "$f" "$o" "$file_base_rev"
             fi
         else  # the template removed it
             if same "$a" "$o"; then $DRY_RUN || rm -f "$a"; TOUCHED+=("$f"); REMOVED+=("$f")
@@ -328,7 +398,7 @@ while IFS= read -r f; do
             # deleted by a commit other than an update was deleted by its owner.
             # With an exact base the file is new, whatever once had its name.
             deleted_by=""
-            if $FROM_GIVEN; then
+            if $FROM_GIVEN || $is_prior_deferred; then
                 deleted_by="$(git log -1 --diff-filter=D --format=%s HEAD -- ":(top,literal)$f" 2>/dev/null || true)"
             fi
             if [ -n "$deleted_by" ] && [[ "$deleted_by" != "chore: update from template "* ]]; then
@@ -338,15 +408,24 @@ while IFS= read -r f; do
         elif same "$a" "$n"; then continue
         elif [ -L "$a" ] || [ -L "$n" ] || [ ! -f "$a" ] || git check-ignore -q -- "$f"; then
             SKIPPED+=("$f (the template added it; yours is ignored, not a regular file, or one is a link)")
+        elif $SAFE_ONLY; then
+            DEFERRED+=("$file_base_rev:$f")
+            DEFERRED_PATHS+=("$f")
         else
             # An approximate --from may predate this file's introduction.
             # Surface an add/add conflict rather than silently losing a repair
             # when the recorded template revision advances.
             : > "$WORK/empty-base"
-            merge "$f" "$WORK/empty-base"
+            merge "$f" "$WORK/empty-base" "$file_base_rev"
         fi
     fi
-done < <({ list_files "$OLD"; list_files "$NEW"; } | sort -u)
+done < <({
+    list_files "$OLD"
+    list_files "$NEW"
+    for entry in ${PRIOR_DEFERRED[@]+"${PRIOR_DEFERRED[@]}"}; do
+        printf '%s\n' "${entry#*:}"
+    done
+} | sort -u)
 
 # gptme-contrib: follow the template's pin when the agent still has the old one.
 CONTRIB_NOTE=""
@@ -378,6 +457,7 @@ show "Added" ${ADDED[@]+"${ADDED[@]}"}
 show "Removed (you never changed them)" ${REMOVED[@]+"${REMOVED[@]}"}
 show "Merged with your changes" ${MERGED[@]+"${MERGED[@]}"}
 show "CONFLICTS, marked in the file" ${CONFLICTS[@]+"${CONFLICTS[@]}"}
+show "Deferred (owner-modified, left untouched; run without --safe-only to merge)" ${DEFERRED_PATHS[@]+"${DEFERRED_PATHS[@]}"}
 show "Left alone, look at them yourself" ${SKIPPED[@]+"${SKIPPED[@]}"}
 [ -n "$CONTRIB_NOTE" ] && echo "$CONTRIB_NOTE"
 
@@ -385,7 +465,8 @@ show "Left alone, look at them yourself" ${SKIPPED[@]+"${SKIPPED[@]}"}
 # must not get a prompt entry pointing at a file it does not have.
 if [ ! -e tasks/initial-agent-setup.md ] && [ -f gptme.toml ] \
     && grep -q 'tasks/initial-agent-setup.md' gptme.toml \
-    && ! printf '%s\n' ${CONFLICTS[@]+"${CONFLICTS[@]}"} | grep -qx gptme.toml; then
+    && ! printf '%s\n' ${CONFLICTS[@]+"${CONFLICTS[@]}"} ${DEFERRED_PATHS[@]+"${DEFERRED_PATHS[@]}"} | grep -qx gptme.toml \
+    && { ! $SAFE_ONLY || same gptme.toml "$NEW/gptme.toml" || same gptme.toml "$OLD/gptme.toml"; }; then
     if ! $DRY_RUN; then
         # Take out the array element, not the line: an owner may have written
         # the array on one line, and a whole-line delete would drop the rest.
@@ -457,14 +538,27 @@ fi
     echo "revision=$NEW_REV"
     echo "name=$NAME"
     echo "options=${OPTIONS[*]:-}"
+    for entry in ${DEFERRED[@]+"${DEFERRED[@]}"}; do
+        echo "deferred=$entry"
+    done
 } > "$ORIGIN_FILE"
 
-MSG="chore: update from template ${OLD_REV:0:7}..${NEW_REV:0:7}"
-# The next run starts from the new revision and will not offer these files
+if [ "$OLD_REV" = "$NEW_REV" ]; then
+    MSG="chore: apply deferred template updates at ${NEW_REV:0:7}"
+elif $SAFE_ONLY; then
+    MSG="chore: update from template ${OLD_REV:0:7}..${NEW_REV:0:7} (safe only)"
+else
+    MSG="chore: update from template ${OLD_REV:0:7}..${NEW_REV:0:7}"
+fi
+# The next run starts from the new revision and will not offer skipped files
 # again, so the update's commit keeps the list.
 MSG_FILE="$(git rev-parse --absolute-git-dir)/template-update-msg"
 {
     echo "$MSG"
+    if [ ${#DEFERRED_PATHS[@]} -gt 0 ]; then
+        printf '\nDeferred (run without --safe-only to merge):\n'
+        printf '  %s\n' "${DEFERRED_PATHS[@]}"
+    fi
     if [ ${#SKIPPED[@]} -gt 0 ]; then
         printf '\nLeft alone, look at them yourself:\n'
         printf '  %s\n' "${SKIPPED[@]}"

@@ -206,7 +206,7 @@ def test_unrelated_writes_are_not_committed(tmp_path: Path) -> None:
     lines = []
     for line in proc.stdout:
         lines.append(line)
-        if "Rendering both revisions" in line:
+        if "Rendering template revisions" in line:
             (agent / "local-notes.txt").write_text("another session's work\n")
             (agent / "staged-notes.txt").write_text("staged by it\n")
             _git("add", "staged-notes.txt", cwd=agent, env=env)
@@ -894,3 +894,238 @@ def test_a_day_means_before_it_began_anywhere(tmp_path: Path) -> None:
     out = result.stdout + result.stderr
     assert result.returncode == 0, out
     assert f"from template {base[:7]} to " in out
+
+
+def test_safe_only_vs_default_on_same_input(tmp_path: Path) -> None:
+    env, tpl, agent = _setup(tmp_path)
+    old_rev = _git("rev-parse", "HEAD~1", cwd=tpl, env=env).strip()
+
+    # Add an overlapping owner edit on ABOUT.md (different from _setup's append),
+    # an untouched file the template will repair, and an owner-deleted file the
+    # template will also modify.
+    untouched = "Makefile"
+    deleted = "TASKS.md"
+    overlap = "ARCHITECTURE.md"
+    first_line = (agent / overlap).read_text().splitlines()[0]
+    _replace(agent / overlap, first_line, first_line + " (mine)")
+    _git("rm", "-q", deleted, cwd=agent, env=env)
+    _git("commit", "-qam", "overlap and delete", cwd=agent, env=env)
+
+    # Template modifies untouched, deleted, and the same first line of overlap
+    with (tpl / untouched).open("a") as f:
+        f.write("\n# template untouched repair\n")
+    with (tpl / deleted).open("a") as f:
+        f.write("\n# template edit on deleted file\n")
+    _replace(tpl / overlap, first_line, first_line + " (template)")
+    _git("commit", "-qam", "more repairs", cwd=tpl, env=env)
+    new_rev = _git("rev-parse", "HEAD", cwd=tpl, env=env).strip()
+
+    # Clone the exact same agent state for default vs --safe-only comparison
+    agent_default = tmp_path / "work" / "rover-default"
+    shutil.copytree(agent, agent_default, symlinks=True)
+
+    before_tree = _git("rev-parse", "HEAD^{tree}", cwd=agent, env=env).strip()
+    runner_before = (agent / RUNNER).read_bytes()
+    overlap_before = (agent / overlap).read_bytes()
+
+    # 1. Default mode on the same input hits the overlap conflict (exit 2)
+    default_res = _update(agent_default, tpl, env)
+    assert default_res.returncode == 2, default_res.stdout + default_res.stderr
+    assert "<<<<<<< yours" in (agent_default / overlap).read_text()
+
+    # 2. --safe-only --dry-run writes nothing and lists what would be deferred
+    dry = subprocess.run(
+        [
+            "bash",
+            "scripts/update-from-template.sh",
+            "--template",
+            str(tpl),
+            "--safe-only",
+            "--dry-run",
+        ],
+        cwd=agent,
+        env=env,
+        stdin=subprocess.DEVNULL,
+        capture_output=True,
+        text=True,
+        timeout=600,
+    )
+    dry_out = dry.stdout + dry.stderr
+    assert dry.returncode == 0, dry_out
+    assert "Dry run: nothing written." in dry_out
+    assert "Deferred (" in dry_out and RUNNER in dry_out and overlap in dry_out
+    assert _git("status", "--porcelain", cwd=agent, env=env) == ""
+
+    # 3. --safe-only applies additions and untouched repairs, leaves owner-modified
+    #    files byte-identical, respects owner deletions, and commits cleanly
+    safe = subprocess.run(
+        [
+            "bash",
+            "scripts/update-from-template.sh",
+            "--template",
+            str(tpl),
+            "--safe-only",
+        ],
+        cwd=agent,
+        env=env,
+        stdin=subprocess.DEVNULL,
+        capture_output=True,
+        text=True,
+        timeout=600,
+    )
+    safe_out = safe.stdout + safe.stderr
+    assert safe.returncode == 0, safe_out
+    assert "# template untouched repair" in (agent / untouched).read_text()
+    assert (agent / "scripts/new-helper.sh").read_text() == "#!/bin/sh\necho Rover\n"
+    assert not (agent / deleted).exists()
+    assert (agent / RUNNER).read_bytes() == runner_before
+    assert (agent / overlap).read_bytes() == overlap_before
+    assert "<<<<<<< yours" not in (agent / overlap).read_text()
+    origin_after_safe = (agent / ".template-origin").read_text()
+    assert f"revision={new_rev}" in origin_after_safe
+    assert f"deferred={old_rev}:{RUNNER}" in origin_after_safe
+    assert f"deferred={old_rev}:{overlap}" in origin_after_safe
+    assert _git("status", "--porcelain", cwd=agent, env=env) == ""
+
+    # 4. Undo with git revert restores the exact prior state
+    _git("revert", "--no-edit", "HEAD", cwd=agent, env=env)
+    assert _git("rev-parse", "HEAD^{tree}", cwd=agent, env=env).strip() == before_tree
+    _git("reset", "-q", "--hard", "HEAD~1", cwd=agent, env=env)
+
+    # 5. A second ordinary update still merges the deferred files from their
+    #    original merge base (RUNNER merges cleanly, overlap surfaces conflict)
+    second = _update(agent, tpl, env)
+    second_out = second.stdout + second.stderr
+    assert second.returncode == 2, second_out
+    runner_after = (agent / RUNNER).read_text()
+    assert "SCRIPT_TIMEOUT=1800" in runner_after
+    assert "# repaired" in runner_after
+    assert "<<<<<<< yours" in (agent / overlap).read_text()
+    assert f"template {new_rev[:7]}" in (agent / overlap).read_text()
+
+
+def test_safe_only_then_ordinary_update_across_newer_template_revision(
+    tmp_path: Path,
+) -> None:
+    env, tpl, agent = _setup(tmp_path)
+    rev1 = _git("rev-parse", "HEAD~1", cwd=tpl, env=env).strip()
+    rev2 = _git("rev-parse", "HEAD", cwd=tpl, env=env).strip()
+
+    # Pass 1: --safe-only from rev1 -> rev2 defers owner-modified RUNNER,
+    # takes scripts/new-helper.sh
+    safe = subprocess.run(
+        [
+            "bash",
+            "scripts/update-from-template.sh",
+            "--template",
+            str(tpl),
+            "--safe-only",
+        ],
+        cwd=agent,
+        env=env,
+        stdin=subprocess.DEVNULL,
+        capture_output=True,
+        text=True,
+        timeout=600,
+    )
+    assert safe.returncode == 0, safe.stdout + safe.stderr
+    origin_p1 = (agent / ".template-origin").read_text()
+    assert f"revision={rev2}" in origin_p1
+    assert f"deferred={rev1}:{RUNNER}" in origin_p1
+
+    # Template advances to rev3, modifying the file added in rev2
+    (tpl / "scripts/new-helper.sh").write_text("#!/bin/sh\necho gptme-agent v2\n")
+    _git("commit", "-qam", "rev3 update helper", cwd=tpl, env=env)
+    rev3 = _git("rev-parse", "HEAD", cwd=tpl, env=env).strip()
+
+    # Pass 2: ordinary update from rev2 -> rev3 updates new-helper.sh cleanly
+    # (no add/add conflict) AND merges deferred RUNNER from rev1 -> rev3
+    second = _update(agent, tpl, env)
+    out = second.stdout + second.stderr
+    assert second.returncode == 0, out
+    assert (agent / "scripts/new-helper.sh").read_text() == "#!/bin/sh\necho Rover v2\n"
+    runner_after = (agent / RUNNER).read_text()
+    assert "SCRIPT_TIMEOUT=1800" in runner_after
+    assert "# repaired" in runner_after
+    origin_p2 = (agent / ".template-origin").read_text()
+    assert f"revision={rev3}" in origin_p2
+    assert "deferred=" not in origin_p2
+
+
+def test_safe_only_edge_cases_owner_toml_and_deferred_additions(
+    tmp_path: Path,
+) -> None:
+    """Cover three --safe-only edge cases:
+    1. Owner-modified gptme.toml (unchanged by template) is not rewritten.
+    2. A deferred colliding addition deleted by the owner stays deleted.
+    3. A deferred colliding addition also removed by the template is dropped cleanly.
+    """
+    env, tpl, agent = _setup(tmp_path)
+
+    # 1. Owner customizes gptme.toml and deletes the setup task without removing
+    #    its gptme.toml entry; template did not touch gptme.toml.
+    toml_path = agent / "gptme.toml"
+    toml_path.write_text(toml_path.read_text() + "\n# owner custom comment\n")
+    setup_task = agent / "tasks/initial-agent-setup.md"
+    if setup_task.exists():
+        setup_task.unlink()
+    toml_before = toml_path.read_bytes()
+
+    # 2 & 3. Template adds two files that already exist locally with owner content.
+    (tpl / "scripts/collide-keep.sh").write_text("#!/bin/sh\necho template keep\n")
+    (tpl / "scripts/collide-drop.sh").write_text("#!/bin/sh\necho template drop\n")
+    _git("add", "scripts/collide-keep.sh", "scripts/collide-drop.sh", cwd=tpl, env=env)
+    _git("commit", "-qm", "add colliding helpers", cwd=tpl, env=env)
+
+    (agent / "scripts/collide-keep.sh").write_text("#!/bin/sh\necho owner keep\n")
+    (agent / "scripts/collide-drop.sh").write_text("#!/bin/sh\necho owner drop\n")
+    _git("add", "-A", cwd=agent, env=env)
+    _git(
+        "commit",
+        "-qm",
+        "owner customizes toml and adds local scripts",
+        cwd=agent,
+        env=env,
+    )
+
+    # Pass 1: --safe-only must leave gptme.toml byte-identical and defer both collisions
+    safe = subprocess.run(
+        [
+            "bash",
+            "scripts/update-from-template.sh",
+            "--template",
+            str(tpl),
+            "--safe-only",
+        ],
+        cwd=agent,
+        env=env,
+        stdin=subprocess.DEVNULL,
+        capture_output=True,
+        text=True,
+        timeout=600,
+    )
+    assert safe.returncode == 0, safe.stdout + safe.stderr
+    assert toml_path.read_bytes() == toml_before
+    origin_p1 = (agent / ".template-origin").read_text()
+    assert ":scripts/collide-keep.sh" in origin_p1
+    assert ":scripts/collide-drop.sh" in origin_p1
+
+    # Owner deletes both colliding files; template removes collide-drop.sh
+    (agent / "scripts/collide-keep.sh").unlink()
+    (agent / "scripts/collide-drop.sh").unlink()
+    _git("add", "-A", cwd=agent, env=env)
+    _git("commit", "-qm", "owner deletes both colliding scripts", cwd=agent, env=env)
+
+    (tpl / "scripts/collide-drop.sh").unlink()
+    _git("add", "-A", cwd=tpl, env=env)
+    _git("commit", "-qm", "template removes collide-drop.sh", cwd=tpl, env=env)
+
+    # Pass 2: ordinary update preserves owner deletion of collide-keep.sh and
+    # cleanly drops collide-drop.sh without crashing
+    second = _update(agent, tpl, env)
+    out = second.stdout + second.stderr
+    assert second.returncode == 0, out
+    assert not (agent / "scripts/collide-keep.sh").exists()
+    assert not (agent / "scripts/collide-drop.sh").exists()
+    assert "scripts/collide-keep.sh (you deleted it; the template has it)" in out
+    assert "deferred=" not in (agent / ".template-origin").read_text()
