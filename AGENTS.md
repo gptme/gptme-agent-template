@@ -193,7 +193,8 @@ index loaded into context each session.
 files. When the user gives you a role, a goal or an arrangement that should last
 ("you are my running coach", "keep a log of this"), save it to memory in that same
 conversation, without waiting to be told to remember. Name the files that belong
-to it, and say what to do with them next time.
+to it, and say what to do with them next time. Commit the memory and those files
+right away (explicit paths): uncommitted ones are lost on the next clean checkout.
 
 **When to look:** if a request seems to continue something you don't know about,
 read `memory/` and list the workspace root before you ask or answer.
