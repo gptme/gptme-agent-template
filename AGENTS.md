@@ -189,6 +189,15 @@ Persistent, version-controlled memory lives in `memory/` at the repo root. Keep
 each memory as its own file and add a one-line pointer to `memory/MEMORY.md` — the
 index loaded into context each session.
 
+**When to write one:** the next conversation starts knowing only what is in these
+files. When the user gives you a role, a goal or an arrangement that should last
+("you are my running coach", "keep a log of this"), save it to memory in that same
+conversation, without waiting to be told to remember. Name the files that belong
+to it, and say what to do with them next time.
+
+**When to look:** if a request seems to continue something you don't know about,
+read `memory/` and list the workspace root before you ask or answer.
+
 **Why the directory ships with a stub:** Claude Code stores its per-project memory
 under `~/.claude/projects/<mangled-path>/memory`, *outside* this repo. To
 version-control it, that directory is a symlink into `memory/` — but the symlink
