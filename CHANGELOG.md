@@ -27,12 +27,17 @@ template changes, review new and edited entries;
 `scripts/update-from-template.sh` prints them. Everything from `Do` to the next heading is the instruction, so
 do not add notes or footers between entries or after the last one.
 
+`Check` tells the agent that it is done. Write a command that only reads, and
+that prints something else before the change. Leave the line out when no command
+can show it. Entries before 2027-01-03 have none.
+
 ````markdown
 ## YYYY-MM-DD - short title
 
 - **Action:** optional | recommended | required
 - **Source:** PR or commit the change landed in
 - **Do:** one or two lines of what the agent should do
+- **Check:** a command and what it prints once the change is in place
 ````
 
 ## Entries
