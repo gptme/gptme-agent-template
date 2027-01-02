@@ -29,7 +29,7 @@ do not add notes or footers between entries or after the last one.
 
 `Check` tells the agent that it is done. Write a command that only reads, and
 that prints something else before the change. Leave the line out when no command
-can show it. Entries before 2027-01-03 have none.
+can show it. Entries up to 2026-12-29 are older than this line and have none.
 
 ````markdown
 ## YYYY-MM-DD - short title
