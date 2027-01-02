@@ -24,12 +24,13 @@ fork may have diverged, and the instruction is the intent, not a patch.
 
 Newest first, below [Entries](#entries). The heading date is UTC. After pulling
 template changes, review new and edited entries;
-`scripts/update-from-template.sh` prints them. Everything from `Do` to the next heading is the instruction, so
+`scripts/update-from-template.sh` prints them. Everything from `Do` to the next heading reaches the agent, so
 do not add notes or footers between entries or after the last one.
 
-`Check` tells the agent that it is done. Write a command that only reads, and
-that prints something else before the change. Leave the line out when no command
-can show it. Entries up to 2026-12-29 are older than this line and have none.
+`Do` is the instruction. `Check` is not another step: it tells the agent that
+`Do` worked. Write a command that only reads, and that prints something else
+before the change. Leave the line out when no command can show it. Entries older
+than #229, which added it, have none.
 
 ````markdown
 ## YYYY-MM-DD - short title
